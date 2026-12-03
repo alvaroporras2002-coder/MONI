@@ -30,7 +30,7 @@ jobs:
         id: ios
         continue-on-error: true
         shell: bash
-        run: xcodebuild -project MONI.xcodeproj -scheme MONI -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/moni-build" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/moni-ios.log"
+        run: xcodebuild -project MONI.xcodeproj -scheme MONI -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/moni-build" CODE_SIGNING_ALLOWED=NO ONLY_ACTIVE_ARCH=NO "ARCHS=arm64 x86_64" build 2>&1 | tee "$RUNNER_TEMP/moni-ios.log"
       - name: Abrir MONI en un iPhone simulado
         id: launch
         if: steps.ios.outcome == 'success'
@@ -59,7 +59,31 @@ jobs:
             xcrun simctl bootstatus "$device" -b
             xcrun simctl install "$device" "$RUNNER_TEMP/moni-build/Build/Products/Debug-iphonesimulator/MONI.app"
             xcrun simctl launch "$device" com.alvaroporras.moni
+            echo "simulator=$device" >> "$GITHUB_OUTPUT"
           } 2>&1 | tee "$RUNNER_TEMP/moni-launch.log"
+      - name: Preparar la descarga de MONI para el simulador
+        if: steps.launch.outcome == 'success'
+        env:
+          MONI_SIMULATOR: ${{ steps.launch.outputs.simulator }}
+        shell: bash
+        run: |
+          app="$RUNNER_TEMP/moni-build/Build/Products/Debug-iphonesimulator/MONI.app"
+          out="$RUNNER_TEMP/moni-download"
+          mkdir -p "$out"
+          lipo -verify_arch arm64 x86_64 "$app/MONI"
+          ditto -c -k --keepParent "$app" "$out/MONI-simulator.zip"
+          unzip -tq "$out/MONI-simulator.zip"
+          sleep 2
+          xcrun simctl io "$MONI_SIMULATOR" screenshot "$out/MONI-inicio.png"
+      - name: Guardar MONI y su captura en GitHub
+        if: steps.launch.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: MONI-simulador-iPhone
+          path: ${{ runner.temp }}/moni-download/
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
       - name: Publicar el resultado
         if: always()
         env:
