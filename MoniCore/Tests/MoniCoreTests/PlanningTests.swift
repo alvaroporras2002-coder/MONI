@@ -44,6 +44,9 @@ final class PlanningTests: XCTestCase {
         let plan = BudgetEngine.extra(.split,amount:4_000_000,currency:.crc,ledger:state,debtShare:60)
         XCTAssertEqual(plan.lines.map(\.reserved),[2_400_000,1_500_000])
         XCTAssertEqual(plan.remaining,100_000)
+        let designExample = BudgetEngine.extra(.split,amount:4_000_000,currency:.crc,ledger:state,debtShareBasisPoints:6_250)
+        XCTAssertEqual(designExample.lines.map(\.reserved),[2_500_000,1_500_000])
+        XCTAssertEqual(designExample.remaining,0)
         XCTAssertEqual(BudgetEngine.extra(.goal,amount:40_000,currency:.usd,ledger:state).remaining,40_000)
         state.movements = [Movement(title:"Extra",kind:.extra,amount:4_000_000,currency:.crc,allocations:plan.lines)]
         try state.validate()

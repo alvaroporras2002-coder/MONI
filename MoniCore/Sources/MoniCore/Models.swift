@@ -12,6 +12,8 @@ public enum Currency: String, Codable, CaseIterable, Identifiable {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "es_CR")
         formatter.numberStyle = .decimal
+        formatter.groupingSeparator = "."
+        formatter.decimalSeparator = ","
         formatter.minimumFractionDigits = self == .usd ? 2 : 0
         formatter.maximumFractionDigits = 2
         let value = NSDecimalNumber(decimal: Decimal(units) / 100)

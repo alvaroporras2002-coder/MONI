@@ -14,7 +14,7 @@ enum Moni {
 
     static let paper = color(0xF2F6FA, 0x101A2C)
     static let card = color(0xFFFFFF, 0x1B2A42)
-    static let elevated = color(0xE7EFF8, 0x22334F)
+    static let elevated = color(0xE7EFF8, 0x1B2A42)
     static let edge = color(0xD4DEEA, 0x354B6C)
     static let ink = color(0x101A2C, 0xF2F6FA)
     static let muted = color(0x425572, 0xC0D0E6)
@@ -22,7 +22,7 @@ enum Moni {
     static let accentInk = color(0xFFFFFF, 0x101A2C)
     static let mintWash = color(0xDEF5ED, 0x173D39)
     static let warnWash = color(0xFFEBC8, 0x46341F)
-    static let warn = color(0x7C4800, 0xFFD188)
+    static let warn = color(0x7C4800, 0xFFC364)
     static let navy = Color(red: 16/255.0, green: 26/255.0, blue: 44/255.0)
     static let snow = Color(red: 242/255.0, green: 246/255.0, blue: 250/255.0)
     static let mint = Color(red: 104/255.0, green: 224/255.0, blue: 192/255.0)

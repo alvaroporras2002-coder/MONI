@@ -102,9 +102,9 @@ struct EntryEditor: View {
         .navigationDestination(isPresented: Binding(get: { stage != nil }, set: { if !$0 { stage = nil } })) {
             if let stage {
                 if stage.chooseExtra {
-                    ExtraPicker(movement: stage.movement, onCommit: finish)
+                    ExtraPicker(movement: stage.movement, onCommit: save, onClose: { dismiss() })
                 } else {
-                    PlanReview(movement: stage.movement, existingID: existing?.id, onCommit: finish)
+                    PlanReview(movement: stage.movement, existingID: existing?.id, onCommit: save, onClose: { dismiss() })
                 }
             }
         }
@@ -149,11 +149,16 @@ struct EntryEditor: View {
 
     @discardableResult
     private func finish(_ movement: Movement) -> Bool {
+        let saved = save(movement)
+        if saved { dismiss() }
+        return saved
+    }
+
+    private func save(_ movement: Movement) -> Bool {
         guard !saving else { return false }
         saving = true
         let saved = existing == nil ? store.add(movement) : store.edit(movement)
-        if saved { dismiss() }
-        else { saving = false }
+        if !saved { saving = false }
         return saved
     }
 }
@@ -167,8 +172,9 @@ struct ExtraPicker: View {
     @EnvironmentObject private var store: MoniStore
     let movement: Movement
     let onCommit: (Movement) -> Bool
+    let onClose: () -> Void
     @State private var strategy: ExtraStrategy = .split
-    @State private var share = 60
+    @State private var share = 6250
     @State private var next: Movement?
 
     var body: some View {
@@ -178,7 +184,7 @@ struct ExtraPicker: View {
                 AmountText(value: movement.amount, currency: movement.currency).font(.largeTitle.bold())
             }
             ForEach(ExtraStrategy.allCases) { item in
-                let plan = BudgetEngine.extra(item, amount: movement.amount, currency: movement.currency, ledger: store.ledger, debtShare: share)
+                let plan = BudgetEngine.extra(item, amount: movement.amount, currency: movement.currency, ledger: store.ledger, debtShareBasisPoints: share)
                 Button {
                     strategy = item
                 } label: {
@@ -208,7 +214,9 @@ struct ExtraPicker: View {
             }
             if strategy == .split {
                 Panel {
-                    Stepper("Deuda: \(share) % · Meta: \(100-share) %", value: $share, in: 0...100, step: 5)
+                    Stepper(value: $share, in: 0...10_000, step: 250) {
+                        Text("Deuda \(MoneyInput.string(Int64(share))) % · Meta \(MoneyInput.string(Int64(10_000 - share))) %")
+                    }
                 }
             }
             if store.ledger.debts.allSatisfy({ $0.currency != movement.currency }) && store.ledger.goals.allSatisfy({ $0.currency != movement.currency }) {
@@ -216,14 +224,14 @@ struct ExtraPicker: View {
             }
             PrimaryButton("Revisar y confirmar", icon: "arrow.right") {
                 var draft = movement
-                draft.allocations = BudgetEngine.extra(strategy, amount: movement.amount, currency: movement.currency, ledger: store.ledger, debtShare: share).lines
+                draft.allocations = BudgetEngine.extra(strategy, amount: movement.amount, currency: movement.currency, ledger: store.ledger, debtShareBasisPoints: share).lines
                 next = draft
             }
         }
         .navigationTitle("Tu ingreso extra")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: Binding(get: { next != nil }, set: { if !$0 { next = nil } })) {
-            if let next { PlanReview(movement: next, existingID: nil, onCommit: onCommit) }
+            if let next { PlanReview(movement: next, existingID: nil, onCommit: onCommit, onClose: onClose) }
         }
     }
 }
@@ -234,15 +242,17 @@ struct PlanReview: View {
     let movement: Movement
     let existingID: UUID?
     let onCommit: (Movement) -> Bool
+    let onClose: () -> Void
     @State private var allocations: [Allocation]
     @State private var inputs: [UUID: String]
     @State private var editing = false
-    @State private var success = false
+    @State private var confirmation: Movement?
 
-    init(movement: Movement, existingID: UUID?, onCommit: @escaping (Movement) -> Bool) {
+    init(movement: Movement, existingID: UUID?, onCommit: @escaping (Movement) -> Bool, onClose: @escaping () -> Void) {
         self.movement = movement
         self.existingID = existingID
         self.onCommit = onCommit
+        self.onClose = onClose
         _allocations = State(initialValue: movement.allocations)
         _inputs = State(initialValue: Dictionary(uniqueKeysWithValues: movement.allocations.map { ($0.id, MoneyInput.string($0.reserved)) }))
     }
@@ -261,72 +271,110 @@ struct PlanReview: View {
 
     var body: some View {
         Page {
-            Panel(tint: Moni.elevated) {
-                Text(movement.kind == .extra ? "Tu ingreso extra" : "Tu pago").font(.subheadline).foregroundStyle(Moni.muted)
-                AmountText(value: movement.amount, currency: movement.currency).font(.largeTitle.bold())
-                if let draft, draft.unassigned >= 0 { AllocationBar(movement: draft) }
-            }
-            if let draft {
-                if draft.unassigned < 0 {
-                    StatusNote(title: "El reparto supera el monto registrado.", icon: "exclamationmark.triangle", warning: true)
-                } else {
-                    Panel {
-                        LabeledContent {
-                            AmountText(value: draft.unassigned, currency: movement.currency).fontWeight(.semibold)
-                        } label: { Text("Disponible para repartir") }
-                        if draft.allocations.contains(where: { $0.shortfall > 0 }) {
-                            StatusNote(title: "Algunas prioridades quedan pendientes. Podés ver los faltantes abajo.", icon: "exclamationmark.triangle", warning: true)
-                        }
-                    }
-                }
+            if let confirmation {
+                confirmed(confirmation)
             } else {
-                StatusNote(title: "Revisá el formato de los montos.", warning: true)
+                review
             }
-            Panel {
-                if allocations.isEmpty { Text("Aún no hay destinos asignados.").foregroundStyle(Moni.muted) }
-                ForEach(allocations) { item in
-                    if editing {
-                        MoneyField(title: item.title, value: Binding(
-                            get: { inputs[item.id, default: "0"] },
-                            set: { inputs[item.id] = $0 }
-                        ), currency: movement.currency)
-                        if item.requested == 0 {
-                            Button("Quitar \(item.title)", role: .destructive) { allocations.removeAll { $0.id == item.id } }
-                                .font(.subheadline)
-                        }
-                    } else {
-                        AllocationRow(item: draft?.allocations.first(where: { $0.id == item.id }) ?? item, currency: movement.currency)
-                    }
-                    Divider()
-                }
-                Button(editing ? "Terminar edición" : "Editar montos") {
-                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { editing.toggle() }
-                }
-                let choices = store.namedDestinations(currency: movement.currency).filter { choice in
-                    !allocations.contains { $0.destination == choice.destination }
-                }
-                if !choices.isEmpty {
-                    Menu {
-                        ForEach(choices) { choice in
-                            Button(choice.title) {
-                                let added = Allocation(title: choice.title, category: choice.category, destination: choice.destination, reserved: 0, requested: 0)
-                                inputs[added.id] = "0"
-                                allocations.append(added)
-                                editing = true
-                            }
-                        }
-                    } label: { Label("Agregar destino", systemImage: "plus.circle") }
-                }
-                if existingID != nil && movement.kind == .income {
-                    Button("Recalcular con mis reglas actuales") { recalculate() }
-                }
-            }
-            PrimaryButton("Confirmar reparto", icon: "checkmark") {
-                if let draft, draft.unassigned >= 0 { success = onCommit(draft) }
-            }.disabled(draft == nil || (draft?.unassigned ?? -1) < 0 || success)
         }
-        .navigationTitle("Revisá el reparto")
+        .navigationTitle(confirmation == nil ? "Revisá el reparto" : "Reparto confirmado")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationBarBackButtonHidden(confirmation != nil)
+    }
+
+    @ViewBuilder
+    private var review: some View {
+        Panel(tint: Moni.elevated) {
+            Text(movement.kind == .extra ? "Tu ingreso extra" : "Tu pago").font(.subheadline).foregroundStyle(Moni.muted)
+            AmountText(value: movement.amount, currency: movement.currency).font(.largeTitle.bold())
+            if let draft, draft.unassigned >= 0 { AllocationBar(movement: draft) }
+        }
+        if let draft {
+            if draft.unassigned < 0 {
+                StatusNote(title: "El reparto supera el monto registrado.", icon: "exclamationmark.triangle", warning: true)
+            } else {
+                Panel {
+                    LabeledContent {
+                        AmountText(value: draft.unassigned, currency: movement.currency).fontWeight(.semibold)
+                    } label: { Text("Disponible para repartir") }
+                    if draft.allocations.contains(where: { $0.shortfall > 0 }) {
+                        StatusNote(title: "Algunas prioridades quedan pendientes. Podés ver los faltantes abajo.", icon: "exclamationmark.triangle", warning: true)
+                    }
+                }
+            }
+        } else {
+            StatusNote(title: "Revisá el formato de los montos.", warning: true)
+        }
+        Panel {
+            if allocations.isEmpty { Text("Aún no hay destinos asignados.").foregroundStyle(Moni.muted) }
+            ForEach(allocations) { item in
+                if editing {
+                    MoneyField(title: item.title, value: Binding(
+                        get: { inputs[item.id, default: "0"] },
+                        set: { inputs[item.id] = $0 }
+                    ), currency: movement.currency)
+                    if item.requested == 0 {
+                        Button("Quitar \(item.title)", role: .destructive) { allocations.removeAll { $0.id == item.id } }
+                            .font(.subheadline)
+                    }
+                } else {
+                    AllocationRow(item: draft?.allocations.first(where: { $0.id == item.id }) ?? item, currency: movement.currency)
+                }
+                Divider()
+            }
+            Button(editing ? "Terminar edición" : "Editar montos") {
+                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { editing.toggle() }
+            }
+            let choices = store.namedDestinations(currency: movement.currency).filter { choice in
+                !allocations.contains { $0.destination == choice.destination }
+            }
+            if !choices.isEmpty {
+                Menu {
+                    ForEach(choices) { choice in
+                        Button(choice.title) {
+                            let added = Allocation(title: choice.title, category: choice.category, destination: choice.destination, reserved: 0, requested: 0)
+                            inputs[added.id] = "0"
+                            allocations.append(added)
+                            editing = true
+                        }
+                    }
+                } label: { Label("Agregar destino", systemImage: "plus.circle") }
+            }
+            if existingID != nil && movement.kind == .income {
+                Button("Recalcular con mis reglas actuales") { recalculate() }
+            }
+        }
+        PrimaryButton("Confirmar reparto", icon: "checkmark") {
+            guard let draft, draft.unassigned >= 0, onCommit(draft) else { return }
+            withAnimation(reduceMotion || !store.profile.celebrations ? nil : .easeOut(duration: 0.24)) {
+                confirmation = draft
+            }
+        }.disabled(draft == nil || (draft?.unassigned ?? -1) < 0)
+    }
+
+    private func confirmed(_ saved: Movement) -> some View {
+        let housing = saved.allocations.first { $0.category == .housing && $0.requested > 0 && $0.shortfall == 0 }
+        let pending = saved.allocations.first { $0.shortfall > 0 }
+        return VStack(alignment: .leading, spacing: 16) {
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 64, weight: .light))
+                .foregroundStyle(Moni.accent)
+                .frame(width: 98, height: 98)
+                .background(Moni.mintWash, in: Circle())
+                .frame(maxWidth: .infinity)
+                .accessibilityHidden(true)
+            Text(housing != nil && store.profile.celebrations ? "¡Alquiler cubierto!" : "Tu reparto quedó guardado")
+                .font(.title.bold()).accessibilityAddTraits(.isHeader)
+            Panel {
+                LabeledContent {
+                    AmountText(value: saved.unassigned, currency: saved.currency).fontWeight(.semibold)
+                } label: { Text("Disponible para repartir") }
+                if let pending {
+                    StatusNote(title: "Próximo paso · \(pending.title)", icon: "exclamationmark.triangle", warning: true)
+                }
+            }
+            PrimaryButton("Listo", icon: "checkmark", action: onClose)
+        }
     }
 
     private func recalculate() {

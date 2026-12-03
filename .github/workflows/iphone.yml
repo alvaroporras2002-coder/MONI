@@ -1,20 +1,72 @@
-name: Verificación iPhone
+name: Verificación MONI
 
 on:
   pull_request:
   push:
-    branches: [main, 'codex/**']
+    branches: [main]
+  workflow_dispatch:
 
 concurrency:
-  group: moni-iphone-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  group: moni-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
   cancel-in-progress: true
 
 permissions:
   contents: read
-  checks: write
 
 jobs:
+  scope:
+    name: Identificar cambios
+    runs-on: ubuntu-latest
+    outputs:
+      web: ${{ steps.paths.outputs.web }}
+      ios: ${{ steps.paths.outputs.ios }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: paths
+        name: Clasificar archivos
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+        shell: bash
+        run: |
+          web=false
+          ios=false
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch || -z "$BASE_SHA" || "$BASE_SHA" =~ ^0+$ ]]; then
+            web=true
+            ios=true
+          else
+            git diff --no-renames --name-only -z "$BASE_SHA" HEAD > "$RUNNER_TEMP/moni-paths"
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                index.html|web/*|tests/moni-web.test.mjs) web=true ;;
+                MONI/*|MONI.xcodeproj/*|MoniCore/*) ios=true ;;
+              esac
+            done < "$RUNNER_TEMP/moni-paths"
+          fi
+          printf 'web=%s\nios=%s\n' "$web" "$ios" >> "$GITHUB_OUTPUT"
+
+  web:
+    name: Verificar MONI web
+    needs: scope
+    if: needs.scope.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Comprobar entrada web y reparto
+        run: |
+          node --check web/moni.js
+          node --test tests/moni-web.test.mjs
+
   verify:
+    needs: scope
+    if: needs.scope.outputs.ios == 'true'
+    permissions:
+      contents: read
+      checks: write
     runs-on: macos-15-intel
     timeout-minutes: 18
     steps:
@@ -61,7 +113,7 @@ jobs:
             xcrun simctl launch "$device" com.alvaroporras.moni
           } 2>&1 | tee "$RUNNER_TEMP/moni-launch.log"
       - name: Publicar el resultado
-        if: always()
+        if: ${{ !cancelled() }}
         env:
           CORE_OUTCOME: ${{ steps.core.outcome }}
           IOS_OUTCOME: ${{ steps.ios.outcome }}

@@ -15,21 +15,19 @@ struct WelcomeView: View {
         NavigationStack {
             Page {
                 if step == 0 {
-                    VStack(alignment: .leading, spacing: 30) {
+                    VStack(alignment: .leading, spacing: 18) {
                         BrandMark(width: 148)
                         ZStack {
-                            RoundedRectangle(cornerRadius: 28).fill(Moni.mintWash)
-                            VStack(alignment: .leading, spacing: 15) {
-                                Label("Un ingreso", systemImage: "wallet.bifold")
-                                Label("Varios destinos", systemImage: "arrow.triangle.branch")
-                                Label("Tus metas", systemImage: "flag.checkered")
+                            RoundedRectangle(cornerRadius: 24).fill(Moni.elevated)
+                            GeometryReader { proxy in
+                                BrandMark(width: 300)
+                                    .frame(width: 102, alignment: .leading)
+                                    .clipped()
+                                    .position(x: proxy.size.width / 2, y: proxy.size.height / 2)
                             }
-                            .font(.title3.weight(.semibold))
-                            .foregroundStyle(Moni.accent)
-                            .padding(26)
-                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        .accessibilityElement(children: .combine)
+                        .frame(height: 158)
+                        .accessibilityHidden(true)
                         Text("Dale un plan\na tu pago.").font(.largeTitle.weight(.bold))
                             .accessibilityAddTraits(.isHeader)
                         Text("Contanos cómo recibís tu dinero. MONI te ayuda a organizarlo con tus propias prioridades.")
@@ -142,7 +140,6 @@ struct HomeView: View {
 
     var body: some View {
         Page {
-            CurrencyPicker(currency: Binding(get: { selected }, set: { currency = $0 }))
             header
             if let latest { budget(latest) }
             PrimaryButton("Registrar pago", icon: "plus") { sheet = .income }
@@ -150,9 +147,12 @@ struct HomeView: View {
                 HStack(spacing: 11) { extraButton; expenseButton }
                 VStack(alignment: .leading, spacing: 11) { extraButton; expenseButton }
             }
+            CurrencyPicker(currency: Binding(get: { selected }, set: { currency = $0 }))
             if store.ledger.rules.isEmpty {
                 EmptyState(title: "Prepará tus prioridades", detail: "Agregá tus gastos fijos y los porcentajes para repartir el sobrante.", icon: "checklist")
-                NavigationLink { BudgetRulesView() } label: {
+                NavigationLink {
+                    BudgetRulesView().toolbar(.visible, for: .navigationBar)
+                } label: {
                     Label("Configurar reparto", systemImage: "slider.horizontal.3")
                 }.buttonStyle(.bordered)
             }
@@ -164,7 +164,7 @@ struct HomeView: View {
                 }
                 if let goal = store.ledger.goals.first(where: { $0.currency == selected && !$0.paused }) {
                     NavigationLink {
-                        GoalDetailView(id: goal.id)
+                        GoalDetailView(id: goal.id).toolbar(.visible, for: .navigationBar)
                     } label: {
                         VStack(alignment: .leading, spacing: 7) {
                             Label(goal.title, systemImage: "flag").foregroundStyle(Moni.ink)
@@ -175,20 +175,14 @@ struct HomeView: View {
                 } else {
                     Text(store.profile.goal).foregroundStyle(Moni.muted)
                 }
-                NavigationLink { ReportsView(initialCurrency: selected) } label: {
+                NavigationLink {
+                    ReportsView(initialCurrency: selected).toolbar(.visible, for: .navigationBar)
+                } label: {
                     Label("Ver resumen y reportes", systemImage: "chart.bar")
                 }
             }
         }
-        .navigationTitle("Inicio")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .principal) { BrandMark(width: 92) }
-            ToolbarItemGroup(placement: .topBarTrailing) {
-                if latest != nil { Button { sheet = .income } label: { Label("Registrar pago", systemImage: "plus.circle") } }
-                Button { sheet = .settings } label: { Label("Configuración", systemImage: "slider.horizontal.3") }
-            }
-        }
+        .toolbar(.hidden, for: .navigationBar)
         .sheet(item: $sheet) { item in
             NavigationStack {
                 switch item {
@@ -203,22 +197,28 @@ struct HomeView: View {
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text(store.profile.frequency.homeTitle)
-                .font(.title.bold()).accessibilityAddTraits(.isHeader)
+            HStack {
+                Text(store.profile.frequency.homeTitle)
+                    .font(.title.bold()).accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 8)
+                Button { sheet = .settings } label: {
+                    Image(systemName: "slider.horizontal.3")
+                        .frame(minWidth: 44, minHeight: 44)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Configuración")
+            }
             if let latest {
                 Panel(tint: Moni.elevated) {
-                    HStack {
-                        Label("Pago registrado", systemImage: "arrow.down.left")
-                        Spacer()
-                        Text(selected.rawValue)
-                    }.font(.caption.weight(.semibold)).foregroundStyle(Moni.muted)
+                    Text("Pago registrado").font(.subheadline).foregroundStyle(Moni.muted)
                     AmountText(value: latest.amount, currency: selected)
-                        .font(.system(.largeTitle, design: .rounded, weight: .bold))
+                        .font(.largeTitle.weight(.semibold))
                         .minimumScaleFactor(0.68)
-                    Text(latest.date.formatted(date: .abbreviated, time: .omitted))
-                        .font(.subheadline).foregroundStyle(Moni.muted)
-                    AllocationBar(movement: latest)
+                    Text(latest.date.formatted(date: .abbreviated, time: .omitted) + " · " + selected.rawValue)
+                        .font(.caption).foregroundStyle(Moni.muted)
                 }
+                AllocationBar(movement: latest)
             } else {
                 EmptyState(title: "Tu primer pago", detail: "Anotá cuánto recibiste para ver cómo queda tu reparto en \(selected.name.lowercased()).", icon: "wallet.bifold")
             }
@@ -233,13 +233,15 @@ struct HomeView: View {
 
     private var expenseButton: some View {
         Button { sheet = .expense } label: {
-            Label("Gasto", systemImage: "arrow.up.right").frame(maxWidth: .infinity, minHeight: 36)
+            Label("Registrar gasto", systemImage: "arrow.up.right").frame(maxWidth: .infinity, minHeight: 36)
         }.buttonStyle(.bordered)
     }
 
     private func budget(_ movement: Movement) -> some View {
-        Panel {
-            Text("Reparto del pago").font(.headline).accessibilityAddTraits(.isHeader)
+        VStack(alignment: .leading, spacing: 0) {
+            Text(store.profile.frequency == .biweekly ? "Reparto de la quincena" : "Reparto del pago")
+                .font(.headline).accessibilityAddTraits(.isHeader)
+                .padding(.bottom, 7)
             if movement.allocations.isEmpty {
                 Text("Este pago quedó disponible para repartir. Podés editarlo desde Movimientos.")
                     .font(.subheadline).foregroundStyle(Moni.muted)
@@ -253,7 +255,7 @@ struct HomeView: View {
                                       paid: store.ledger.amountPaid(toward: item.destination, currency: selected, since: movement.date))
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(Moni.muted)
                     }
-                    .frame(minHeight: 44)
+                    .frame(minHeight: 48)
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
                 Divider()
@@ -262,7 +264,7 @@ struct HomeView: View {
                 Text("Disponible para repartir").foregroundStyle(Moni.muted)
                 Spacer(minLength: 5)
                 AmountText(value: movement.unassigned, currency: selected).fontWeight(.semibold)
-            }.font(.subheadline)
+            }.font(.subheadline).padding(.top, 10)
         }
     }
 }
@@ -307,6 +309,7 @@ struct AllocationDetailView: View {
                 PrimaryButton("Registrar pago", icon: "checkmark") { record = true }
             }
         }
+        .toolbar(.visible, for: .navigationBar)
         .navigationTitle(item.title)
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $record) {

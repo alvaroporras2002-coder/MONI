@@ -17,7 +17,7 @@ struct GoalsView: View {
             }
             PrimaryButton("Crear meta", icon: "plus") { creating = true }
         }
-        .navigationTitle("Metas")
+        .navigationTitle("Tus metas")
         .sheet(isPresented: $creating) {
             NavigationStack { GoalEditor(goal: nil) }
         }
@@ -30,7 +30,7 @@ private struct GoalCard: View {
     private var total: MinorUnits { store.ledger.goalTotal(goal) }
 
     var body: some View {
-        Panel(tint: Moni.card) {
+        Panel(tint: Moni.elevated) {
             HStack {
                 IconTile(icon: "flag")
                 Text(goal.title).font(.headline)
@@ -42,9 +42,9 @@ private struct GoalCard: View {
                 }
             }
             AmountText(value: total, currency: goal.currency)
-                .font(.system(.title, design: .rounded, weight: .bold))
+                .font(.largeTitle.weight(.semibold))
             HStack {
-                Text("Objetivo")
+                Text("de")
                 AmountText(value: goal.target, currency: goal.currency)
                 Spacer(minLength: 8)
                 if total >= goal.target { Image(systemName: "checkmark.seal.fill").foregroundStyle(Moni.accent) }
@@ -208,32 +208,51 @@ private struct GoalEditor: View {
 struct DebtsView: View {
     @EnvironmentObject private var store: MoniStore
     @State private var creating = false
+    @State private var currency: Currency?
+    private var selected: Currency { currency ?? store.profile.currency }
+    private var debts: [Debt] { store.ledger.debts.filter { $0.currency == selected } }
 
     var body: some View {
         Page {
-            if store.ledger.debts.isEmpty {
+            if debts.isEmpty {
                 EmptyState(title: "Organizá tus deudas", detail: "Anotá el saldo y la cuota de cada deuda para seguir tus abonos.", icon: "creditcard")
-            }
-            ForEach(store.ledger.debts) { debt in
-                NavigationLink { DebtDetailView(id: debt.id) } label: {
-                    Panel {
-                        HStack {
-                            IconTile(icon: "creditcard", color: Moni.category(.debt))
-                            Text(debt.title).font(.headline)
-                            Spacer()
-                            Image(systemName: "chevron.right").font(.caption).foregroundStyle(Moni.muted)
-                        }
-                        AmountText(value: store.ledger.debtBalance(debt), currency: debt.currency)
-                            .font(.system(.title, design: .rounded, weight: .bold))
-                        LabeledContent {
-                            AmountText(value: debt.minimum, currency: debt.currency)
-                        } label: { Text("Cuota mensual") }.font(.subheadline)
+            } else {
+                Panel(tint: Moni.elevated) {
+                    Text("Saldo registrado").font(.subheadline).foregroundStyle(Moni.muted)
+                    AmountText(value: debts.reduce(0) { $0 + store.ledger.debtBalance($1) }, currency: selected)
+                        .font(.largeTitle.weight(.semibold))
+                    HStack {
+                        Text("Cuota mínima mensual")
+                        AmountText(value: debts.filter { store.ledger.debtBalance($0) > 0 }.reduce(0) { $0 + $1.minimum },
+                                   currency: selected)
+                    }.font(.caption).foregroundStyle(Moni.muted)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(debts) { debt in
+                        NavigationLink { DebtDetailView(id: debt.id) } label: {
+                            HStack {
+                                IconTile(icon: "creditcard", color: Moni.category(.debt))
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(debt.title).font(.subheadline.weight(.semibold))
+                                    Text(store.ledger.debtBalance(debt) > 0 ? "Saldo pendiente" : "Cubierta")
+                                        .font(.caption).foregroundStyle(Moni.muted)
+                                }
+                                Spacer(minLength: 5)
+                                AmountText(value: store.ledger.debtBalance(debt), currency: debt.currency)
+                                    .font(.subheadline.weight(.semibold))
+                                Image(systemName: "chevron.right").font(.caption).foregroundStyle(Moni.muted)
+                            }
+                            .frame(minHeight: 50)
+                            .contentShape(Rectangle())
+                        }.buttonStyle(.plain)
+                        Divider()
                     }
-                }.buttonStyle(.plain)
+                }
             }
             PrimaryButton("Agregar deuda", icon: "plus") { creating = true }
+            CurrencyPicker(currency: Binding(get: { selected }, set: { currency = $0 }))
         }
-        .navigationTitle("Deudas")
+        .navigationTitle("Tus deudas")
         .sheet(isPresented: $creating) { NavigationStack { DebtEditor(debt: nil) } }
     }
 }
