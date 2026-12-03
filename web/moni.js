@@ -350,8 +350,8 @@ function accessForm() {
 function homeTitle() {
   return titles[state.frequency] ?? titles.biweekly;
 }
-function latestIncome(currency = state.currency) {
-  return [...state.entries].reverse().filter(item => item.type === 'income' && item.currency === currency)
+function latestIncome(currency = state.currency, until = today()) {
+  return [...state.entries].reverse().filter(item => item.type === 'income' && item.currency === currency && item.date<=until)
     .sort((a,b) => b.date.localeCompare(a.date))[0];
 }
 function paidFor(entryID,lineID) {
@@ -770,7 +770,7 @@ function targetCandidates(currency) {
 function extraPicker(entry, strategy = 'split', debtShare = 6250) {
   const {goal,debt}=targetCandidates(entry.currency);
   const fromBudget=[['smart','Inteligente · cubrir faltantes primero'],['wealth','Patrimonio · 70/30'],['paydown','Priorizar deuda · 75/25']];
-  const latest=latestIncome(entry.currency);
+  const latest=latestIncome(entry.currency,entry.date);
   const prior=latest?state.entries.filter(item=>item.pendingSource===latest.id).flatMap(item=>item.lines??[]):[];
   const pending=latest?(latest.lines??[]).map(line=>({...line,requested:Math.max(0,line.requested-fundedLine(state.entries,latest,line)-
     sum(prior.filter(item=>item.id===line.id).map(item=>item.reserved)))})).filter(line=>line.requested>0):[];
@@ -788,6 +788,7 @@ function extraPicker(entry, strategy = 'split', debtShare = 6250) {
   };
   openForm('Tu ingreso extra', `
     ${cash('Monto para repartir',entry.amount,entry.currency)}
+    ${action('Conectar al borrador del período','connect-extra','alt')}
     ${[...extraChoices,...fromBudget].map(([key,label])=>{
       const lines = planFor(key,debtShare);
       const text = lines.map(line=>shown(line.reserved,entry.currency)+' a '+line.label).join(' · ') || 'Sin destino en esta moneda.';
@@ -800,6 +801,14 @@ function extraPicker(entry, strategy = 'split', debtShare = 6250) {
     if (share === null || share > 10000) return dialogueError('Ingresá un porcentaje entre 0 y 100.');
     const chosen=data.get('strategy');
     review({...entry,coversPending:chosen==='smart',pendingSource:chosen==='smart'?latest?.id:undefined},planFor(chosen,share),null);
+  });
+  editor.querySelector('[data-action="connect-extra"]')?.addEventListener('click',()=>{
+    if (entry.currency!==state.currency) {
+      const error=transact(next=>{next.currency=entry.currency;});
+      if (error) return dialogueError(error);
+      render();
+    }
+    forecastForm(entry.date,entry.amount);
   });
   editor.querySelectorAll('[name="strategy"]').forEach(input=>input.addEventListener('change',()=>{
     const share=parseAmount(editor.querySelector('[name="debt-share"]')?.value ?? formNumber(debtShare));
@@ -1045,7 +1054,8 @@ function settingsForm(key) {
     <p class="muted">Si hay faltantes o registrás un extra, siempre se muestra una revisión.</p>`,'Guardar',data=>
       finish(next=>{next.allocationMode=data.get('mode');},'Modo de reparto actualizado.'));
   if (key==='data') return openForm('Datos',`
-    ${action('Guardar respaldo local','backup')}${action('Restaurar un respaldo','import','alt')}
+    ${action('Guardar respaldo local','backup')}
+    ${action('Empezar de cero','reset-profile','alt')}${action('Restaurar un respaldo','import','alt')}
     <a class="button alt" href="#reportes" data-close-editor>Ir a reportes</a>
     <p class="muted">Guardá tu respaldo en un lugar privado. Los datos web y nativos se almacenan por separado.</p>`,'Listo',()=>editor.close());
 }
@@ -1284,7 +1294,7 @@ function movementDetail(entry) {
 }
 
 let forecastDate;
-function forecastForm(reference = forecastDate ?? today()) {
+function forecastForm(reference = forecastDate ?? today(), suggestedExtra = null) {
   forecastDate=reference;
   const currency=state.currency;
   const frequency=state.frequency==='flexible'?'biweekly':state.frequency;
@@ -1293,28 +1303,31 @@ function forecastForm(reference = forecastDate ?? today()) {
   const key=currency+':'+period.key;
   const saved=state.forecasts?.[key]??{salary:0,extra:0,checked:[]};
   const posted=state.entries.find(entry=>entry.planKey===key);
+  if (posted && suggestedExtra!==null) return dialogueError('Este borrador ya se confirmó. Para ese período, registrá el extra por separado.');
   const planned={id:'draft:'+key,type:'income',date:period.start,frequency,currency,amount:saved.salary+saved.extra};
-  const snapshot=planned.amount ? splitSurplus(planned,coordinatedBudget(planned,rulesForPayment(planned),state.entries,schedule),state.entries,surplusOptions(currency)) : [];
+  const snapshot=posted?.lines??(planned.amount ? splitSurplus(planned,coordinatedBudget(planned,rulesForPayment(planned),state.entries,schedule),state.entries,surplusOptions(currency)) : []);
   const spent=sum(state.entries.filter(entry=>['expense','debt'].includes(entry.type) && entry.currency===currency &&
     entry.date>=period.start && entry.date<=period.end).map(entry=>entry.amount));
   openForm('Calendario de cobros',`
-    <div class="actions">${action('Anterior','forecast-date','alt',`data-id="${period.previous}"`)}
+    <div class="actions">${action('Anterior','forecast-date','alt',`data-id="${period.previous}" ${period.previous<'1900-02-01'?'disabled':''}`)}
     ${action('Actual','forecast-date','alt',`data-id="${today()}"`)}
-    ${action('Siguiente','forecast-date','alt',`data-id="${period.next}"`)}</div>
+    ${action('Siguiente','forecast-date','alt',`data-id="${period.next}" ${period.next>'9998-11-30'?'disabled':''}`)}</div>
     <strong>${dateLabel(period.start)} – ${dateLabel(period.end)}</strong>
     <p class="muted">Cobro ${period.paymentIndex+1} de ${period.paymentsInMonth} en el mes · ${currency}</p>
     ${field('Ir a una fecha','forecastDate',`type="date" min="1900-02-01" max="9998-11-30" value="${reference}"`)}
     ${action('Configurar calendario','schedule','alt')}
     ${posted?listInfo('Pago registrado',shown(posted.amount,currency),'check'):''}
     ${field('Salario estimado','salary',`inputmode="decimal" required value="${formNumber(saved.salary)}"`)}
-    ${field('Extra conectado al borrador','extra',`inputmode="decimal" required value="${formNumber(saved.extra)}"`)}
+    ${field('Extra conectado al borrador','extra',`inputmode="decimal" required value="${formNumber(suggestedExtra??saved.extra)}"`)}
+    ${suggestedExtra!==null?'<p class="muted">Guardá el borrador para conectar este extra. Si había un extra en ese período, este importe lo sustituye.</p>':''}
     ${saved.extra?action('Quitar extra del borrador','forecast-disconnect','subtle'):''}
     ${snapshot.map(line=>`<div class="line">${toggle(line.label,'checked',saved.checked.includes(line.id)).replace('name="checked"',`name="checked" value="${esc(line.id)}"`)}
       <strong>${moneySpan(line.reserved,currency)}</strong>${state.hideAmounts?'':action('Copiar','copy-money','subtle',`data-id="${line.reserved}"`)}</div>`).join('')}
     ${snapshot.some(line=>line.requested>line.reserved)?alertBox('El ingreso estimado no alcanza para cubrir todos los compromisos.'):''}
     ${listInfo('Gastos registrados en el período',shown(spent,currency),'wallet')}
+    ${(posted||planned.amount)?listInfo('Ingreso menos gastos registrados',shown((posted?.amount??planned.amount)-spent,currency),'chart'):''}
     ${planned.amount?listInfo('Disponible sin asignar',shown(remaining(planned.amount,snapshot),currency),'wallet'):''}
-    ${!posted&&planned.amount&&period.start<=today()?action('Confirmar cobro con el borrador','forecast-post','alt'):''}
+    ${suggestedExtra===null&&!posted&&planned.amount&&period.start<=today()?action('Confirmar cobro con el borrador','forecast-post','alt'):''}
     <p class="muted">Guardar el borrador permite volver a revisarlo. Confirmá el cobro cuando hayas recibido el dinero.</p>
   `,'Guardar y calcular',data=>{
     const salary=parseAmount(data.get('salary'));
@@ -1432,7 +1445,8 @@ document.addEventListener('click',event=>{
   if (key==='schedule') return scheduleForm();
   if (key==='portfolio') return comparePortfolio();
   if (key==='conversion') return conversionForm();
-  if (key==='copy-money') return navigator.clipboard?.writeText(formNumber(Number(target))).then(()=>notify('Monto copiado.'),()=>notify('El navegador no permitió copiar.'));
+  if (key==='copy-money' && !navigator.clipboard) return notify('Copiar requiere un navegador compatible.');
+  if (key==='copy-money') return navigator.clipboard.writeText(formNumber(Number(target))).then(()=>notify('Monto copiado.'),()=>notify('El navegador no permitió copiar.'));
   if (key==='adjust-plan' && entry()) return adjustPlan(entry(),control.dataset.rule);
   if (key==='undo-adjustment') return undoAdjustment();
   if (key==='surplus-view') return surplusView();

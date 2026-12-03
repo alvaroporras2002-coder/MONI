@@ -204,6 +204,7 @@ struct ExtraPicker: View {
     @State private var strategy: ExtraStrategy = .split
     @State private var share = 6250
     @State private var next: Movement?
+    @State private var confirmConnect = false
 
     var body: some View {
         Page {
@@ -211,6 +212,8 @@ struct ExtraPicker: View {
                 Text("Monto para repartir").foregroundStyle(Moni.muted).font(.subheadline)
                 AmountText(value: movement.amount, currency: movement.currency).font(.largeTitle.bold())
             }
+            Button("Conectar al borrador del período") { confirmConnect=true }
+                .buttonStyle(.bordered)
             ForEach(ExtraStrategy.allCases) { item in
                 let plan = BudgetEngine.extra(item, amount: movement.amount, currency: movement.currency, ledger: store.ledger, debtShareBasisPoints: share)
                 Button {
@@ -257,11 +260,35 @@ struct ExtraPicker: View {
                 next = draft
             }
         }
+        .confirmationDialog("¿Conectar este extra?",isPresented: $confirmConnect,titleVisibility: .visible) {
+            Button("Usar como extra del borrador") { connectExtra() }
+            Button("Cancelar",role: .cancel) {}
+        } message: {
+            Text("El extra sustituye el importe extra del borrador del cobro y se registra cuando confirmés ese cobro.")
+        }
         .navigationTitle("Tu ingreso extra")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: Binding(get: { next != nil }, set: { if !$0 { next = nil } })) {
             if let next { PlanReview(movement: next, existingID: nil, onCommit: onCommit, onClose: onClose) }
         }
+    }
+    private func connectExtra() {
+        let frequency=store.profile.frequency == .flexible ? .biweekly : store.profile.frequency
+        let schedule=store.profile.paySchedule ?? PaySchedule()
+        guard let window=schedule.period(reference: movement.date,frequency: frequency) else { return }
+        let key=window.key(currency: movement.currency,frequency: frequency)
+        if store.ledger.movements.contains(where: { $0.forecastKey==key }) {
+            store.message="Ese borrador ya se confirmó. Registrá el extra por separado."
+            return
+        }
+        var draft=store.ledger.forecasts?[key] ?? ForecastDraft()
+        draft.extra=movement.amount
+        guard draft.amount<=MoneyInput.maximum else { store.message="El borrador supera el monto máximo."; return }
+        if store.change({ ledger in
+            var drafts=ledger.forecasts ?? [:]
+            drafts[key]=draft
+            ledger.forecasts=drafts
+        }) { onClose() }
     }
 }
 

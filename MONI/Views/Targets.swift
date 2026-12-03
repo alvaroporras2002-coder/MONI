@@ -339,6 +339,7 @@ private struct DebtEditor: View {
     @State private var rate: String
     @State private var currency: Currency?
     @State private var dueDay: Int
+    @State private var paused: Bool
 
     init(debt: Debt?) {
         self.debt = debt
@@ -348,6 +349,7 @@ private struct DebtEditor: View {
         _rate = State(initialValue: debt?.annualRateBasisPoints.map { MoneyInput.string($0) } ?? "")
         _currency = State(initialValue: debt?.currency)
         _dueDay = State(initialValue: debt?.dueDay ?? 0)
+        _paused = State(initialValue: debt?.paused == true)
     }
 
     private var selected: Currency { currency ?? store.profile.currency }
@@ -364,6 +366,7 @@ private struct DebtEditor: View {
                     }
                 }
                 DayPicker(selection: $dueDay)
+                Toggle("Pausar en reparto y simulación conjunta",isOn: $paused)
             }
             Section("Para simulaciones") {
                 TextField("Tasa anual % (opcional)", text: $rate).keyboardType(.decimalPad)
@@ -390,6 +393,7 @@ private struct DebtEditor: View {
             return
         }
         var next = Debt(title: String(name.prefix(120)), principal: total, currency: selected, minimum: payment, annualRateBasisPoints: apr, dueDay: dueDay > 0 ? dueDay : nil)
+        next.paused=paused
         if let debt { next.id = debt.id }
         if store.change({ ledger in
             if let index = ledger.debts.firstIndex(where: { $0.id == next.id }) { ledger.debts[index] = next }

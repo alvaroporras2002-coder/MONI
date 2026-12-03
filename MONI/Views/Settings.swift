@@ -9,12 +9,32 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var pendingRestore: Ledger?
     @State private var confirmRestore = false
+    @State private var confirmReset = false
     @State private var backup: ExportDocument?
 
     var body: some View {
         Form {
             Section("Tu perfil") {
                 TextField("Tu nombre", text: profile(\.name))
+                TextField("Edad (opcional)",text: Binding(
+                    get: { store.profile.age.map { String($0) } ?? "" },
+                    set: { value in
+                        if value.isEmpty { store.change { $0.profile.age=nil } }
+                        else if let age=Int(value), (1...120).contains(age) { store.change { $0.profile.age=age } }
+                    }
+                )).keyboardType(.numberPad)
+                Picker("Tolerancia al riesgo",selection: Binding(
+                    get: { store.profile.risk ?? "balanced" },
+                    set: { risk in store.change { $0.profile.risk=risk } }
+                )) {
+                    Text("Conservadora").tag("conservative")
+                    Text("Equilibrada").tag("balanced")
+                    Text("Crecimiento").tag("growth")
+                }
+                Toggle("Reducir ocio en ingresos bajos",isOn: Binding(
+                    get: { store.profile.lowerPersonalWeight == true },
+                    set: { value in store.change { $0.profile.lowerPersonalWeight=value } }
+                ))
                 Picker("Moneda principal", selection: profile(\.currency)) {
                     ForEach(Currency.allCases) { value in Text(value.rawValue).tag(value) }
                 }
@@ -73,6 +93,7 @@ struct SettingsView: View {
                 NavigationLink("Reportes y exportación") { ReportsView(initialCurrency: store.profile.currency) }
                 Button("Guardar respaldo local", systemImage: "square.and.arrow.up") { exportBackup() }
                 Button("Restaurar un respaldo", systemImage: "square.and.arrow.down") { importing = true }
+                Button("Empezar de cero",role: .destructive) { confirmReset=true }
                 Text("MONI guarda tus datos en este iPhone. Guardá el respaldo en un lugar privado si querés restaurarlo en otro equipo.")
                     .font(.footnote).foregroundStyle(Moni.muted)
             }
@@ -96,6 +117,14 @@ struct SettingsView: View {
             } catch {
                 store.message = "El archivo no se pudo leer como un respaldo de MONI."
             }
+        }
+        .confirmationDialog("¿Empezar de cero?",isPresented: $confirmReset,titleVisibility: .visible) {
+            Button("Borrar datos",role: .destructive) {
+                if store.change({ $0=Ledger() }) { dismiss() }
+            }
+            Button("Cancelar",role: .cancel) {}
+        } message: {
+            Text("Se eliminarán los registros y borradores de este iPhone. Podés guardar un respaldo antes.")
         }
         .confirmationDialog("¿Restaurar estos datos?", isPresented: $confirmRestore, titleVisibility: .visible) {
             Button("Restaurar respaldo", role: .destructive) {

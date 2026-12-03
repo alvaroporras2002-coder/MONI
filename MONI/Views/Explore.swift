@@ -177,7 +177,9 @@ private struct InvestmentTopics: View {
 private struct InvestmentSimulator: View {
     @EnvironmentObject private var store: MoniStore
     @State private var currency: Currency
-    @State private var input = ""
+    @State private var input = "0"
+    @State private var initial = "0"
+    @State private var scenario = "custom"
     @State private var rate = ""
     @State private var months = 24
 
@@ -187,20 +189,28 @@ private struct InvestmentSimulator: View {
         Page {
             Panel {
                 CurrencyPicker(currency: $currency)
+                MoneyField(title: "Capital inicial",value: $initial,currency: currency)
+                Picker("Escenario",selection: $scenario) {
+                    Text("Mi tasa").tag("custom")
+                    Text("Ejemplo conservador").tag("conservative")
+                    Text("Ejemplo equilibrado").tag("balanced")
+                    Text("Ejemplo de crecimiento").tag("growth")
+                }
                 MoneyField(title: "Aporte mensual", value: $input, currency: currency)
                 Stepper("Plazo: \(months) meses", value: $months, in: 1...360)
-                TextField("Rendimiento anual supuesto %", text: $rate)
-                    .keyboardType(.decimalPad).textFieldStyle(.roundedBorder)
+                if scenario=="custom" { TextField("Rendimiento anual supuesto %", text: $rate)
+                    .keyboardType(.decimalPad).textFieldStyle(.roundedBorder) }
             }
-            if let amount = MoneyInput.parse(input), amount > 0 {
+            if let amount = MoneyInput.parse(input), let capital=MoneyInput.parse(initial), amount>0 || capital>0 {
                 Panel(tint: Moni.elevated) {
                     Text("Solo tus aportes").font(.headline)
-                    AmountText(value: amount * Int64(months), currency: currency).font(.title2.bold())
+                    AmountText(value: capital + amount * Int64(months), currency: currency).font(.title2.bold())
                 }
-                if let rate = MoneyInput.parse(rate), rate <= 10_000 {
+                let examples: [String:MinorUnits]=["conservative":500,"balanced":800,"growth":1100]
+                if let rate = examples[scenario] ?? MoneyInput.parse(rate), rate <= 10_000 {
                     let monthlyRate = Double(rate) / 120_000
                     let factor = monthlyRate == 0 ? Double(months) : (pow(1 + monthlyRate, Double(months)) - 1) / monthlyRate
-                    let result = Double(amount) * factor
+                    let result = Double(capital) * pow(1+monthlyRate,Double(months)) + Double(amount) * factor
                     if result.isFinite && result < Double(Int64.max) {
                         Panel {
                             Text("Con el rendimiento supuesto").font(.headline)
