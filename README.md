@@ -2,11 +2,25 @@
 
 MONI organiza cada pago en colones o dólares, con gastos fijos, porcentajes sobre el remanente, ingresos extra, metas, deudas y reportes. La aplicación es gratuita y todas las funciones están disponibles desde el mismo perfil.
 
-## Ejecutar
+## Abrir MONI
 
-1. Abrí `MONI.xcodeproj` con Xcode 16 o posterior en macOS.
-2. Seleccioná el esquema **MONI** y un simulador de iPhone con iOS 17 o posterior.
-3. Ejecutá con **⌘R**. Para usar un iPhone físico, seleccioná tu equipo de firma en **Signing & Capabilities** en el target MONI.
+**Para instalar MONI en tu iPhone desde una Mac**
+
+1. [Descargá el proyecto de Xcode](https://github.com/alvaroporras2002-coder/MONI/archive/refs/heads/main.zip), descomprimilo y abrí **`MONI.xcodeproj`** con Xcode 16 o posterior.
+2. En el target **MONI**, abrí **Signing & Capabilities** y elegí tu equipo de Apple. Para probar la app en tu propio dispositivo podés usar tu **Personal Team**.
+3. Conectá tu iPhone, seleccionalo como destino y tocá **⌘R**. Cuando termine la instalación, podés abrir MONI desde su icono.
+
+**Para abrir MONI en un simulador de iPhone en una Mac**
+
+- Desde Xcode, elegí un simulador con iOS 17 o posterior y tocá **⌘R**.
+- También podés bajar **MONI-simulador-iPhone** de una [ejecución exitosa](https://github.com/alvaroporras2002-coder/MONI/actions/workflows/iphone.yml). Descomprimí `MONI-simulator.zip`, iniciá un simulador en Xcode y ejecutá estos comandos desde la carpeta que contiene `MONI.app`:
+
+  ```sh
+  xcrun simctl install booted MONI.app
+  xcrun simctl launch booted com.alvaroporras.moni
+  ```
+
+La página de GitHub muestra el código y esta guía. La descarga de simulador es para macOS. La instalación en un iPhone físico requiere una compilación firmada por Apple.
 
 El proyecto usa frameworks de Apple y un paquete Swift local. Los movimientos se guardan en el iPhone y se registran manualmente. Desde Configuración se puede exportar o restaurar un respaldo JSON, configurar Face ID o el código del dispositivo y elegir el tema y los recordatorios.
 
