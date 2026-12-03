@@ -218,15 +218,15 @@ struct HomeView: View {
                 .accessibilityLabel("Configuración")
             }
             if let latest {
-                Panel(tint: Moni.elevated) {
+                Panel(tint: Moni.elevated, highlighted: true) {
                     Text("Pago registrado").font(.subheadline).foregroundStyle(Moni.muted)
                     AmountText(value: latest.amount, currency: selected)
-                        .font(.largeTitle.weight(.semibold))
+                        .font(.largeTitle.weight(.heavy))
                         .minimumScaleFactor(0.68)
                     Text(latest.date.formatted(date: .abbreviated, time: .omitted) + " · " + selected.rawValue)
                         .font(.caption).foregroundStyle(Moni.muted)
+                    AllocationBar(movement: latest)
                 }
-                AllocationBar(movement: latest)
             } else {
                 EmptyState(title: "Tu primer pago", detail: "Anotá cuánto recibiste para ver cómo queda tu reparto en \(selected.name.lowercased()).", icon: "wallet.bifold")
             }
@@ -259,7 +259,7 @@ struct HomeView: View {
             LabeledContent("Pagado desde este ingreso") {
                 AmountText(value: movement.allocations.reduce(0) { $0 + store.ledger.paid(for: movement,allocation: $1) },currency: selected)
             }.padding(.vertical, 5)
-            ForEach(movement.allocations) { item in
+            ForEach(Array(movement.allocations.enumerated()),id: \.element.id) { index,item in
                 NavigationLink {
                     AllocationDetailView(item: item, movement: movement)
                 } label: {
@@ -271,6 +271,7 @@ struct HomeView: View {
                     .frame(minHeight: 48)
                     .contentShape(Rectangle())
                 }.buttonStyle(.plain)
+                    .modifier(LedgerReveal(index: index))
                 Divider()
             }
             HStack {

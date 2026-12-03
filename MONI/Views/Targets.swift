@@ -27,10 +27,14 @@ struct GoalsView: View {
 private struct GoalCard: View {
     @EnvironmentObject private var store: MoniStore
     let goal: Goal
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var filled = false
+    private var motion: Bool { !reduceMotion && store.profile.reduceMotion != true }
+    private var fraction: Double { min(1,Double(total)/Double(max(1,goal.target))) }
     private var total: MinorUnits { store.ledger.goalTotal(goal) }
 
     var body: some View {
-        Panel(tint: Moni.elevated) {
+        Panel(tint: Moni.elevated, highlighted: true) {
             HStack {
                 IconTile(icon: "flag")
                 Text(goal.title).font(.headline)
@@ -49,8 +53,19 @@ private struct GoalCard: View {
                 Spacer(minLength: 8)
                 if total >= goal.target { Image(systemName: "checkmark.seal.fill").foregroundStyle(Moni.accent) }
             }.font(.subheadline).foregroundStyle(Moni.muted)
-            ProgressView(value: Double(min(total,goal.target)), total: Double(goal.target)).tint(Moni.accent)
-                .accessibilityLabel("Progreso de la meta")
+            HStack(spacing: 12) {
+                GeometryReader { proxy in
+                    Capsule().fill(Moni.edge)
+                    Capsule().fill(Moni.accent)
+                        .frame(width: proxy.size.width * (!motion || filled ? fraction : 0))
+                }.frame(height: 12)
+                Text("\(Int(fraction*100))%").font(.caption.bold()).monospacedDigit()
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Progreso de la meta")
+            .accessibilityValue("\(Int(fraction*100)) por ciento")
+            .onAppear { withAnimation(motion ? .easeOut(duration: 0.55) : nil) { filled=true } }
+            .animation(motion ? .easeOut(duration: 0.38) : nil,value: fraction)
             if let date = goal.deadline {
                 Label(date.formatted(date: .abbreviated, time: .omitted), systemImage: "calendar")
                     .font(.caption).foregroundStyle(Moni.muted)
@@ -217,15 +232,20 @@ struct DebtsView: View {
             if debts.isEmpty {
                 EmptyState(title: "Organizá tus deudas", detail: "Anotá el saldo y la cuota de cada deuda para seguir tus abonos.", icon: "creditcard")
             } else {
-                Panel(tint: Moni.elevated) {
-                    Text("Saldo registrado").font(.subheadline).foregroundStyle(Moni.muted)
+                Panel(tint: Moni.debtSurface) {
+                    Text("Saldo registrado").font(.subheadline).foregroundStyle(Moni.snow.opacity(0.85))
                     AmountText(value: debts.reduce(0) { $0 + store.ledger.debtBalance($1) }, currency: selected)
-                        .font(.largeTitle.weight(.semibold))
+                        .font(.largeTitle.weight(.heavy))
                     HStack {
                         Text("Cuota mínima mensual")
                         AmountText(value: debts.filter { store.ledger.debtBalance($0) > 0 }.reduce(0) { $0 + $1.minimum },
                                    currency: selected)
-                    }.font(.caption).foregroundStyle(Moni.muted)
+                    }.font(.caption).foregroundStyle(Moni.snow.opacity(0.85))
+                }
+                .foregroundStyle(Moni.snow)
+                .overlay(alignment: .topTrailing) {
+                    Image(systemName: "creditcard").font(.system(size: 48,weight: .thin))
+                        .foregroundStyle(Moni.snow.opacity(0.2)).padding(14).accessibilityHidden(true)
                 }
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(debts) { debt in
@@ -262,6 +282,7 @@ struct DebtDetailView: View {
     @EnvironmentObject private var store: MoniStore
     @Environment(\.dismiss) private var dismiss
     @State private var paying = false
+    @State private var showingSimulator = false
     @State private var editing = false
     @State private var confirmDelete = false
     let id: UUID
@@ -287,7 +308,7 @@ struct DebtDetailView: View {
             }
             if balance == 0 { StatusNote(title: "Registraste el último abono. ¡Deuda cubierta!", icon: "checkmark.seal") }
             PrimaryButton("Registrar abono", icon: "plus") { paying = true }.disabled(balance == 0)
-            NavigationLink { DebtSimulator(debt: debt) } label: {
+            Button { showingSimulator=true } label: {
                 Label("Simular aportes", systemImage: "chart.line.uptrend.xyaxis")
             }.buttonStyle(.bordered).disabled(balance == 0)
             Panel {
@@ -310,6 +331,10 @@ struct DebtDetailView: View {
                     Button(role: .destructive) { confirmDelete = true } label: { Label("Eliminar deuda", systemImage: "trash") }
                 } label: { Label("Opciones de deuda", systemImage: "ellipsis.circle") }
             }
+        }
+        .sheet(isPresented: $showingSimulator) {
+            NavigationStack { DebtSimulator(debt: debt) }
+                .presentationDetents([.medium,.large]).presentationDragIndicator(.visible)
         }
         .sheet(isPresented: $editing) { NavigationStack { DebtEditor(debt: debt) } }
         .sheet(isPresented: $paying) {
@@ -423,6 +448,11 @@ private struct DebtSimulator: View {
             Panel {
                 LabeledContent { AmountText(value: debt.minimum, currency: debt.currency) } label: { Text("Cuota mensual actual") }
                 MoneyField(title: "Aporte extra", value: $extra, currency: debt.currency)
+                Slider(value: Binding(
+                    get: { min(Double(max(100,debt.minimum)),Double(MoneyInput.parse(extra) ?? 0)) },
+                    set: { extra=MoneyInput.string(MinorUnits($0.rounded())) }
+                ),in: 0...Double(max(100,debt.minimum)),step: 1)
+                    .tint(Moni.accent).accessibilityLabel("Ajustar el aporte extra")
                 Picker("Frecuencia del aporte", selection: $frequency) {
                     ForEach([PayFrequency.weekly,.biweekly,.monthly]) { Text($0.rawValue).tag($0) }
                 }
