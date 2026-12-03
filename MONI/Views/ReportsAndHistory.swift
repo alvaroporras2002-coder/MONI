@@ -123,6 +123,20 @@ struct MovementDetailView: View {
                         AmountText(value: movement.unassigned, currency: movement.currency)
                     } label: { Text("Disponible para repartir") }
                 }
+                if !movement.allocations.isEmpty {
+                    NavigationLink("Ajustar reparto") { RepartitionEditor(paymentID: movement.id) }
+                }
+            }
+            if let adjustments = movement.adjustments, !adjustments.isEmpty {
+                Panel {
+                    DisclosureGroup("Historial de ajustes") {
+                        ForEach(adjustments.indices.reversed(), id: \.self) { index in
+                            let item = adjustments[index]
+                            Text(item.reason).font(.headline)
+                            Text(item.date.formatted(date: .abbreviated,time: .shortened)).font(.caption)
+                        }
+                    }
+                }
             }
             PrimaryButton("Editar movimiento", icon: "pencil") { editing = true }
             Button("Eliminar movimiento", role: .destructive) { deleting = true }

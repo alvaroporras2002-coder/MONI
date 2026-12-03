@@ -5,18 +5,59 @@ export const surplusPresets = [['emergency','Más para Emergencias'],['balanced'
 export const surplusDefaults = {preset:'balanced', personal:2000, cap:0, free:0, emergencyTarget:0, pauseInvestment:false};
 const maxMoney = 99999999999;
 
+function paymentParts(item) {
+  if (!['expense','debt'].includes(item.type)) return [];
+  if (item.funding?.length) return item.funding;
+  return item.sourceEntry && item.ruleID ? [{entryID:item.sourceEntry,lineID:item.ruleID,amount:item.amount}] : [];
+}
+
 export function paidAgainst(entries, entryID, lineID) {
-  return sum(entries.filter(item=>['expense','debt'].includes(item.type) &&
-    item.sourceEntry===entryID && item.ruleID===lineID).map(item=>item.amount));
+  return sum(entries.flatMap(paymentParts).filter(part=>part.entryID===entryID && part.lineID===lineID).map(part=>part.amount));
 }
 
 export function paidIndex(entries) {
   const paid = new Map();
-  for (const item of entries) if (['expense','debt'].includes(item.type)&&item.sourceEntry&&item.ruleID) {
-    const key=JSON.stringify([item.sourceEntry,item.ruleID]);
-    paid.set(key,(paid.get(key)??0)+item.amount);
+  for (const item of entries) for (const part of paymentParts(item)) {
+    const key=JSON.stringify([part.entryID,part.lineID]);
+    paid.set(key,(paid.get(key)??0)+part.amount);
   }
   return (entryID,lineID)=>paid.get(JSON.stringify([entryID,lineID]))??0;
+}
+
+export function availableReservation(entries,source,line) {
+  const paid=paidIndex(entries);
+  if (!line.cycle) return Math.max(0,line.reserved-paid(source.id,line.id));
+  return sum(entries.filter(entry=>entry.currency===source.currency)
+    .flatMap(entry=>(entry.lines??[]).filter(item=>item.id===line.id&&item.cycle===line.cycle)
+      .map(item=>Math.max(0,item.reserved-paid(entry.id,item.id)))));
+}
+
+export function sourcesForPayment(actual, entries) {
+  const prior=entries.filter(entry=>entry.id!==actual.id);
+  const source=prior.find(entry=>entry.id===actual.sourceEntry);
+  const line=source?.lines?.find(line=>line.id===actual.ruleID);
+  if (!line || source.currency!==actual.currency) return null;
+  if (!line.cycle) return [];
+  const paid=paidIndex(prior);
+  const eligible=prior.filter(entry=>entry.currency===actual.currency && entry.date<=actual.date)
+    .flatMap(entry=>(entry.lines??[]).filter(item=>item.id===line.id && item.cycle===line.cycle)
+      .map(item=>({entry,item}))).sort((a,b)=>a.entry.date.localeCompare(b.entry.date));
+  let owed=actual.amount;
+  const funding=[];
+  for (const {entry,item} of eligible) {
+    const amount=Math.min(owed,Math.max(0,item.reserved-paid(entry.id,item.id)));
+    if (!amount) continue;
+    funding.push({entryID:entry.id,lineID:item.id,amount});
+    owed-=amount;
+  }
+  if (owed>0) {
+    const paidOrReserved=sum(source.lines.map(item=>Math.max(item.reserved,paid(source.id,item.id))));
+    if (owed>source.amount-paidOrReserved || source.date>actual.date) return null;
+    const part=funding.find(item=>item.entryID===source.id);
+    if (part) part.amount+=owed;
+    else funding.push({entryID:source.id,lineID:line.id,amount:owed});
+  }
+  return funding;
 }
 
 export function fundedLine(entries, entry, line) {

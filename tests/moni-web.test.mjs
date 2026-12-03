@@ -138,3 +138,20 @@ test('divide los centavos del sobrante con tope, monto libre y pausa', async () 
   assert.equal(shiftReservation(payment.lines,'rent','',30001,10000),null);
   assert.equal(shiftReservation(payment.lines,'rent','moni-surplus-personal',100,10000)[1].reserved,5100);
 });
+
+test('una factura usa reservas de dos pagos y sigue siendo un solo gasto', async () => {
+  const {coordinatedBudget,sourcesForPayment,availableReservation,paidAgainst}=await import('../web/coordination.js');
+  const rent={...rule('Alquiler',100000),monthly:true};
+  const first={id:'a',type:'income',amount:45000,currency:'CRC',date:'2026-12-02'};
+  const second={id:'b',type:'income',amount:55000,currency:'CRC',date:'2026-12-16'};
+  first.lines=coordinatedBudget(first,[rent],[]);
+  second.lines=coordinatedBudget(second,[rent],[first]);
+  const receipt={id:'c',sourceEntry:'b',ruleID:'Alquiler',type:'expense',amount:100000,currency:'CRC',date:'2026-12-17'};
+  assert.equal(availableReservation([first,second],second,second.lines[0]),100000);
+  receipt.funding=sourcesForPayment(receipt,[first,second]);
+  assert.deepEqual(receipt.funding.map(item=>item.amount),[45000,55000]);
+  assert.equal(paidAgainst([first,second,receipt],'a','Alquiler'),45000);
+  assert.equal(availableReservation([first,second,receipt],second,second.lines[0]),0);
+  assert.equal(reportTotals([first,second,receipt]).spending,100000);
+  assert.equal(sourcesForPayment({...receipt,amount:100001},[first,second]),null);
+});

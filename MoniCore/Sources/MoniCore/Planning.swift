@@ -201,20 +201,23 @@ public extension Ledger {
         for currency in Currency.allCases {
             guard SurplusBucket.allCases.allSatisfy({ surplusBalance($0,currency: currency) >= 0 }) else { throw MoniValidationError.invalidGoal }
         }
-        let linked = Dictionary(grouping: movements.filter { $0.sourcePayment != nil }, by: \.sourcePayment)
         let byID = Dictionary(uniqueKeysWithValues: movements.map { ($0.id,$0) })
+        var linked: [UUID:[UUID:MinorUnits]] = [:]
         for actual in movements where actual.sourcePayment != nil {
-            guard let source = actual.sourcePayment, let payment = byID[source], payment.kind.isIncome,
-                  (actual.kind == .expense || actual.kind == .debtPayment),
-                  payment.currency == actual.currency, payment.allocations.contains(where: {
-                      $0.id == actual.sourceAllocation && $0.destination == actual.destination
-                  }) else { throw MoniValidationError.invalidData }
+            let parts = actual.paymentParts
+            guard !parts.isEmpty, parts.count <= 300, parts.allSatisfy({ Self.validMoney($0.amount) }),
+                  parts.reduce(0, { $0 + $1.amount }) == actual.amount else { throw MoniValidationError.invalidData }
+            for part in parts {
+                guard let payment = byID[part.paymentID], payment.kind.isIncome, payment.currency == actual.currency,
+                      payment.allocations.contains(where: { $0.id == part.allocationID && $0.destination == actual.destination }) else {
+                    throw MoniValidationError.invalidData
+                }
+                linked[part.paymentID,default: [:]][part.allocationID,default: 0] += part.amount
+            }
         }
         for movement in movements where movement.kind.isIncome {
-            let payments = linked[movement.id] ?? []
-            let assigned = movement.allocations.reduce(0) { total, allocation in
-                total + max(allocation.reserved,payments.filter { $0.sourceAllocation == allocation.id }.reduce(0) { $0 + $1.amount })
-            }
+            let payments = linked[movement.id] ?? [:]
+            let assigned = movement.allocations.reduce(0) { $0 + max($1.reserved,payments[$1.id,default: 0]) }
             guard assigned <= movement.amount else { throw MoniValidationError.overAllocated }
         }
         guard saved.values.allSatisfy({ $0 >= 0 }) else { throw MoniValidationError.invalidGoal }

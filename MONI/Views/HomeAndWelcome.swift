@@ -294,7 +294,7 @@ struct AllocationDetailView: View {
     let movement: Movement
 
     private var paid: MinorUnits { store.ledger.paid(for: movement,allocation: item) }
-    private var suggested: MinorUnits { max(0, item.reserved - paid) }
+    private var suggested: MinorUnits { store.ledger.availableReservation(for: movement,allocation: item) }
 
     var body: some View {
         Page {
@@ -399,7 +399,7 @@ private struct DueOverview: View {
                 Text("Próximo cobro · " + next.formatted(date: .abbreviated,time: .omitted))
             }
             if upcoming.isEmpty { Text("Agregá un día de vencimiento a tus gastos fijos.") }
-            ForEach(upcoming.map(\.rule)) { rule in
+            ForEach(upcoming.map { $0.rule }) { rule in
                 if let date = upcoming.first(where: { $0.rule.id == rule.id })?.date {
                     Panel {
                         Label(rule.title,systemImage: "calendar").font(.headline)

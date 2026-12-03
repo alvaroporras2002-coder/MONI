@@ -147,6 +147,13 @@ struct EntryEditor: View {
             movement.id = existing.id
             movement.allocations = existing.allocations
         }
+        if movement.sourcePayment != nil {
+            guard let funding = store.ledger.funding(for: movement) else {
+                store.message = "El pago supera las reservas y el saldo libre de este compromiso."
+                return
+            }
+            movement.funding = funding
+        }
         if kind == .extra && existing == nil {
             stage = EntryStage(movement: movement, chooseExtra: true)
         } else if kind.isIncome {

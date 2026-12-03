@@ -203,6 +203,7 @@ public struct Movement: Codable, Identifiable, Equatable {
     public var interest: MinorUnits
     public var note: String
     public var allocations: [Allocation]
+    public var funding: [PaymentSource]?
     public var sourcePayment: UUID?
     public var sourceAllocation: UUID?
     public var adjustments: [RepartitionChange]?

@@ -1,5 +1,5 @@
 import { budget, distributeExtra, estimateDebt, parseAmount, remaining, sum } from './planning.js';
-import { coordinatedBudget, fundedLine, paidAgainst, paidIndex, shiftReservation, splitSurplus, surplusDefaults, surplusNames, surplusPresets, surplusTotals } from './coordination.js';
+import { availableReservation, coordinatedBudget, fundedLine, paidAgainst, paidIndex, shiftReservation, sourcesForPayment, splitSurplus, surplusDefaults, surplusNames, surplusPresets, surplusTotals } from './coordination.js';
 import { animateMoni } from './motion.js';
 import { makeReportPdf, reportInterval, reportTotals } from './reports.js';
 
@@ -169,7 +169,10 @@ function validProfile(data) {
     optional(item.frequency,frequency) && optional(item.interest,value=>amount(value) && value<=item.amount) &&
     bucket(item.bucket) && optional(item.changes,changes=>Array.isArray(changes) && changes.length<=500 &&
       changes.every(change=>change && date(change.date) && string(change.reason) && amount(change.before) && amount(change.after))) &&
-    optional(item.coordinated,boolean) && optional(item.target,string) && optional(item.sourceEntry,string) && optional(item.ruleID,string) &&
+    optional(item.coordinated,boolean) &&
+    optional(item.funding,parts=>Array.isArray(parts)&&parts.length<=300&&parts.every(part=>part&&string(part.entryID)&&string(part.lineID)&&amount(part.amount)&&part.amount>0)&&
+      (parts.length===0||['expense','debt'].includes(item.type)&&sum(parts.map(part=>part.amount))===item.amount)) &&
+    optional(item.target,string) && optional(item.sourceEntry,string) && optional(item.ruleID,string) &&
     (Array.isArray(item.lines) && item.lines.length<=300 && item.lines.every(lineValid) && unique(item.lines) && remaining(item.amount,item.lines)>=0 ||
       !['income','extra'].includes(item.type) && item.lines===undefined));
   if (!(rulesValid && percentValid && targetsValid && entriesValid &&
@@ -194,6 +197,11 @@ function validProfile(data) {
     (rule.targetType==='goal'?goals:debts).get(rule.targetID)?.currency===rule.currency)) return false;
   if (!currencyOptions.every(([currency])=>Object.values(surplusTotals(data.entries,currency)).every(value=>value>=0))) return false;
   const linkedPaid=paidIndex(data.entries);
+  const paymentsByID=new Map(data.entries.map(item=>[item.id,item]));
+  for (const actual of data.entries) for (const part of actual.funding??[]) {
+    const payment=paymentsByID.get(part.entryID);
+    if (!payment || payment.currency!==actual.currency || !payment.lines?.some(line=>line.id===part.lineID)) return false;
+  }
   for (const entry of data.entries) if (entry.type==='income'||entry.type==='extra') {
     if (sum(entry.lines.map(line=>Math.max(line.reserved,linkedPaid(entry.id,line.id))))>entry.amount &&
         (entry.coordinated || entry.changes?.length)) return false;
@@ -397,13 +405,14 @@ function expenseDetail(entryID, lineID) {
   const paid = paidFor(source.id,line.id);
   const due = rule?.dueDay ? 'Día ' + rule.dueDay + ' de cada mes' : 'Sin fecha';
   openForm(line.label,`${cash('Monto reservado',line.reserved,source.currency)}
+    ${line.cycle ? listInfo('Compromiso mensual','El pago puede usar reservas de varios ingresos de '+line.cycle,'clock') : ''}
     ${listInfo('Pago registrado',paid > 0 ? shown(paid,source.currency) : 'Todavía pendiente','check')}
     ${listInfo('Asignación', rule?.mode === 'percent' ? 'Porcentaje automático' : 'Monto fijo','settings')}
     ${listInfo('Vence',due,'bell')}
     ${action('Ajustar monto','adjust-plan','alt',`data-id="${esc(source.id)}" data-rule="${esc(line.id)}"`)}
     ${rule ? action('Editar gasto','rule','alt',`data-id="${esc(rule.id)}"`) : ''}`,
     'Registrar pago', () => {
-      const prefill = { amount:Math.max(0,line.reserved-paid), sourceEntry:source.id, ruleID:line.id };
+      const prefill = { amount:availableReservation(state.entries,source,line), sourceEntry:source.id, ruleID:line.id };
       if (line.targetType==='debt') return transferForm('debt',line.targetID??line.id,false,null,prefill);
       entryForm('expense', {...prefill,name:line.label,currency:source.currency,category:line.category});
     });
@@ -801,6 +810,11 @@ function review(entry, candidates, existing = null, editing = false) {
   }
 }
 function saveEntry(entry, existing = null) {
+  if (entry.sourceEntry && ['expense','debt'].includes(entry.type)) {
+    const sources=sourcesForPayment(entry,state.entries);
+    if (!sources) return dialogueError('El pago supera las reservas y el dinero libre que podés usar en este compromiso.');
+    entry={...entry,funding:sources};
+  }
   const error=transact(next=>{
     if (existing) {
       if (!next.entries.some(item=>item.id===existing.id)) throw new Error('El movimiento ya no existe.');
@@ -1290,7 +1304,7 @@ document.addEventListener('click',event=>{
   if (key==='export-report') return exportRows(selectedEntries(reportFilter));
   if (key==='details'&&entry()) return movementDetail(entry());
   if (key==='edit-entry'&&entry()) return entryForm(entry().type,{},entry());
-  if (key==='remove-entry' && state.entries.some(item=>item.sourceEntry===target)) return notify('Este pago tiene salidas vinculadas. Editá esas salidas antes de eliminarlo.');
+  if (key==='remove-entry' && state.entries.some(item=>item.sourceEntry===target || item.funding?.some(part=>part.entryID===target))) return notify('Este pago tiene salidas vinculadas. Editá esas salidas antes de eliminarlo.');
   if (key==='remove-entry') return openForm('Eliminar movimiento','<p>MONI actualizará el plan y los saldos según tus movimientos.</p>','Eliminar movimiento',()=>finish(next=>{
     next.entries=next.entries.filter(item=>item.id!==target);
   },'Movimiento eliminado.'));

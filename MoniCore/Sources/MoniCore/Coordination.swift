@@ -60,6 +60,23 @@ public struct RepartitionChange: Codable, Equatable {
     }
 }
 
+public struct PaymentSource: Codable, Equatable {
+    public var paymentID: UUID
+    public var allocationID: UUID
+    public var amount: MinorUnits
+}
+
+extension Movement {
+    var paymentParts: [PaymentSource] {
+        guard kind == .expense || kind == .debtPayment else { return [] }
+        if let funding, !funding.isEmpty { return funding }
+        if let sourcePayment, let sourceAllocation {
+            return [PaymentSource(paymentID: sourcePayment, allocationID: sourceAllocation, amount: amount)]
+        }
+        return []
+    }
+}
+
 public extension Ledger {
     func surplusOptions(currency: Currency) -> SurplusOptions {
         profile.surplus?[currency.rawValue] ?? SurplusOptions()
@@ -74,10 +91,54 @@ public extension Ledger {
 
     func paid(for movement: Movement, allocation: Allocation) -> MinorUnits {
         movements.reduce(0) { total, actual in
-            guard actual.sourcePayment == movement.id, actual.sourceAllocation == allocation.id,
-                  actual.currency == movement.currency, actual.kind == .expense || actual.kind == .debtPayment else { return total }
-            return total + actual.amount
+            total + actual.paymentParts.filter { $0.paymentID == movement.id && $0.allocationID == allocation.id }
+                .reduce(0) { $0 + $1.amount }
         }
+    }
+
+    func availableReservation(for payment: Movement, allocation: Allocation) -> MinorUnits {
+        if allocation.monthlyObligation == nil {
+            return max(0,allocation.reserved-paid(for: payment,allocation: allocation))
+        }
+        let calendar = Calendar.current
+        return movements.filter { calendar.isDate($0.date,equalTo: payment.date,toGranularity: .month) && $0.currency == payment.currency }
+            .reduce(0) { total, source in
+                total + source.allocations.filter { $0.monthlyObligation != nil && $0.ruleID == allocation.ruleID }
+                    .reduce(0) { $0 + max(0,$1.reserved-paid(for: source,allocation: $1)) }
+            }
+    }
+
+    func funding(for actual: Movement) -> [PaymentSource]? {
+        guard let sourceID = actual.sourcePayment, let allocationID = actual.sourceAllocation else { return [] }
+        var history = self
+        history.movements.removeAll { $0.id == actual.id }
+        guard let source = history.movements.first(where: { $0.id == sourceID }),
+              let line = source.allocations.first(where: { $0.id == allocationID }),
+              source.currency == actual.currency, source.date <= actual.date else { return nil }
+        guard line.monthlyObligation != nil else { return [] }
+        let calendar = Calendar.current
+        let pool = history.movements.filter {
+            $0.kind.isIncome && $0.currency == source.currency && $0.date <= actual.date &&
+            calendar.isDate($0.date,equalTo: source.date,toGranularity: .month)
+        }.sorted { $0.date < $1.date }
+        var remaining = actual.amount
+        var funding: [PaymentSource] = []
+        for payment in pool {
+            for allocation in payment.allocations where allocation.ruleID == line.ruleID && allocation.monthlyObligation != nil {
+                let amount = min(remaining,max(0,allocation.reserved-history.paid(for: payment,allocation: allocation)))
+                if amount > 0 {
+                    funding.append(PaymentSource(paymentID: payment.id,allocationID: allocation.id,amount: amount))
+                    remaining -= amount
+                }
+            }
+        }
+        if remaining > 0 {
+            guard remaining <= history.freeBalance(of: source) else { return nil }
+            if let index = funding.firstIndex(where: { $0.paymentID == sourceID && $0.allocationID == allocationID }) {
+                funding[index].amount += remaining
+            } else { funding.append(PaymentSource(paymentID: sourceID,allocationID: allocationID,amount: remaining)) }
+        }
+        return funding
     }
 
     func freeBalance(of movement: Movement) -> MinorUnits {
