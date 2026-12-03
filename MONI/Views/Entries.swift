@@ -81,7 +81,7 @@ struct EntryEditor: View {
                 Section {
                     Text(kind == .extra || store.profile.allocationBehavior == .review
                          ? "Podés revisar y editar el reparto antes de confirmarlo."
-                         : "MONI guardará el reparto con tus reglas actuales al registrar este pago.")
+                         : "MONI guardará el reparto con tus reglas actuales. Si falta cubrir un monto fijo, te pedirá revisarlo.")
                         .foregroundStyle(Moni.muted)
                 }
             }
@@ -139,7 +139,7 @@ struct EntryEditor: View {
             if existing == nil {
                 movement.allocations = BudgetEngine.plan(amount: units, currency: currency, ledger: store.ledger).lines
             }
-            if existing == nil && store.profile.allocationBehavior == .automatic {
+            if existing == nil && store.profile.allocationBehavior == .automatic && !movement.allocations.contains(where: { $0.shortfall > 0 }) {
                 _ = finish(movement)
             } else {
                 stage = EntryStage(movement: movement, chooseExtra: false)

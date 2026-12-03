@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import MoniCore
 
@@ -32,6 +33,11 @@ struct ExploreView: View {
             }.buttonStyle(.plain)
 
             Text("Aprender sobre inversión").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            NavigationLink {
+                InvestmentTopics(initialCurrency: store.profile.currency)
+            } label: {
+                linkCard("Opciones para investigar", "Explorá por plazo, monto disponible y tolerancia al riesgo.", "line.3.horizontal.decrease.circle")
+            }.buttonStyle(.plain)
             ForEach(InvestmentGuide.allCases) { item in
                 NavigationLink { GuideView(guide: item) } label: {
                     linkCard(item.rawValue, item.subtitle, item.icon)
@@ -105,7 +111,7 @@ private struct GuideView: View {
                     Text(guide.sections[index].1).foregroundStyle(Moni.muted)
                 }
             }
-            if let url = URL(string: guide == .cr ? "https://www.sugeval.fi.cr/" : "https://www.investor.gov/introduction-investing") {
+            if let url = URL(string: guide == .cr ? "https://serviciosexternos.sugeval.fi.cr/RNVIWeb/" : "https://www.investor.gov/introduction-investing/investing-basics/investment-products") {
                 Link(destination: url) {
                     Label(guide == .cr ? "Consultar SUGEVAL" : "Consultar Investor.gov", systemImage: "arrow.up.right")
                 }.buttonStyle(.bordered)
@@ -113,6 +119,57 @@ private struct GuideView: View {
             Text("Contenido educativo. Usá tus propios supuestos al simular.").font(.footnote).foregroundStyle(Moni.muted)
         }
         .navigationTitle(guide.rawValue)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct InvestmentTopics: View {
+    @State private var currency: Currency
+    @State private var budget = ""
+    @State private var horizon = 0
+    @State private var tolerance = 0
+
+    init(initialCurrency: Currency) { _currency = State(initialValue: initialCurrency) }
+
+    var body: some View {
+        Page {
+            Panel {
+                CurrencyPicker(currency: $currency)
+                MoneyField(title: "Monto disponible", value: $budget, currency: currency)
+                Picker("¿Cuándo podrías necesitarlo?", selection: $horizon) {
+                    Text("Menos de un año").tag(0)
+                    Text("De uno a tres años").tag(1)
+                    Text("Más de tres años").tag(2)
+                }
+                Picker("Tolerancia a cambios de valor", selection: $tolerance) {
+                    Text("Baja").tag(0)
+                    Text("Media").tag(1)
+                    Text("Alta").tag(2)
+                }
+            }
+            if let available = MoneyInput.parse(budget), available > 0 {
+                Panel {
+                    Text("Qué revisar con tu monto").font(.headline)
+                    AmountText(value: available, currency: currency).font(.title2.bold())
+                    Text("Compará el mínimo de entrada y las comisiones con el monto que ingresaste.")
+                        .foregroundStyle(Moni.muted)
+                }
+            }
+            Panel {
+                Text(horizon == 0 ? "Disponibilidad y vencimiento" : horizon == 1 ? "Plazos y condiciones de salida" : "Costos a largo plazo").font(.headline)
+                Text(horizon == 0 ? "Investigá cuentas de ahorro y depósitos con un plazo que coincida con tu fecha. Verificá las condiciones de retiro." :
+                     horizon == 1 ? "Investigá depósitos a plazo y fondos de renta fija. Compará el plazo, el valor que puede variar y las condiciones de salida." :
+                     "Investigá cómo cambian los costos y el riesgo de distintas clases de activos a lo largo del tiempo.")
+            }
+            Panel {
+                Text(tolerance == 0 ? "Estabilidad y liquidez" : tolerance == 1 ? "Diversificación" : "Volatilidad y concentración").font(.headline)
+                Text(tolerance == 0 ? "Buscá en los documentos qué sucede con el capital y cuándo se puede retirar." :
+                     tolerance == 1 ? "Preguntá cómo se reparte la cartera entre activos y qué costos tiene ajustar ese reparto." :
+                     "Revisá cuánto puede variar el valor y qué parte se concentra en un sector, mercado o moneda.")
+            }
+            Text("Estas son categorías y preguntas para investigar. Confirmá mínimos, comisiones y condiciones en el producto que estés revisando.").font(.footnote).foregroundStyle(Moni.muted)
+        }
+        .navigationTitle("Opciones para investigar")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

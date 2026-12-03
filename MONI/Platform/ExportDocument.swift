@@ -21,8 +21,13 @@ struct ExportDocument: FileDocument {
 enum ReportExport {
     static func csv(_ movements: [Movement]) -> Data {
         let columns = ["Fecha","Tipo","Concepto","Categoría","Moneda","Importe","Interés","Notas"]
+        let dates = DateFormatter()
+        dates.locale = Locale(identifier: "en_US_POSIX")
+        dates.calendar = Calendar(identifier: .gregorian)
+        dates.timeZone = .current
+        dates.dateFormat = "yyyy-MM-dd"
         let rows = movements.map { row in
-            [row.date.formatted(.iso8601.year().month().day().dateSeparator(.dash)),
+            [dates.string(from: row.date),
              row.kind.rawValue, row.title, row.category.rawValue, row.currency.rawValue,
              MoneyInput.string(row.amount), MoneyInput.string(row.interest), row.note]
         }
