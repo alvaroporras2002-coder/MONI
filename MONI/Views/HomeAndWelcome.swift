@@ -150,7 +150,9 @@ struct HomeView: View {
             CurrencyPicker(currency: Binding(get: { selected }, set: { currency = $0 }))
             if store.ledger.rules.isEmpty {
                 EmptyState(title: "Prepará tus prioridades", detail: "Agregá tus gastos fijos y los porcentajes para repartir el sobrante.", icon: "checklist")
-                NavigationLink { BudgetRulesView() } label: {
+                NavigationLink {
+                    BudgetRulesView().toolbar(.visible, for: .navigationBar)
+                } label: {
                     Label("Configurar reparto", systemImage: "slider.horizontal.3")
                 }.buttonStyle(.bordered)
             }
@@ -162,7 +164,7 @@ struct HomeView: View {
                 }
                 if let goal = store.ledger.goals.first(where: { $0.currency == selected && !$0.paused }) {
                     NavigationLink {
-                        GoalDetailView(id: goal.id)
+                        GoalDetailView(id: goal.id).toolbar(.visible, for: .navigationBar)
                     } label: {
                         VStack(alignment: .leading, spacing: 7) {
                             Label(goal.title, systemImage: "flag").foregroundStyle(Moni.ink)
@@ -173,7 +175,9 @@ struct HomeView: View {
                 } else {
                     Text(store.profile.goal).foregroundStyle(Moni.muted)
                 }
-                NavigationLink { ReportsView(initialCurrency: selected) } label: {
+                NavigationLink {
+                    ReportsView(initialCurrency: selected).toolbar(.visible, for: .navigationBar)
+                } label: {
                     Label("Ver resumen y reportes", systemImage: "chart.bar")
                 }
             }
