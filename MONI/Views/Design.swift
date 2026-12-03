@@ -148,6 +148,7 @@ struct IconTile: View {
 
 struct AmountText: View {
     @EnvironmentObject private var store: MoniStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let value: MinorUnits
     let currency: Currency
     var prefix = ""
@@ -156,6 +157,8 @@ struct AmountText: View {
     var body: some View {
         Text(masked ? "••••••" : prefix + currency.format(value))
             .monospacedDigit()
+            .contentTransition(.numericText(value: Double(value)))
+            .animation(masked || reduceMotion || store.profile.reduceMotion == true ? nil : .easeInOut(duration: 0.20), value: value)
             .accessibilityLabel(masked ? "Monto oculto" : prefix + currency.format(value) + " " + currency.name)
             .privacySensitive()
     }
@@ -206,6 +209,8 @@ struct EmptyState: View {
 }
 
 struct AllocationBar: View {
+    @EnvironmentObject private var store: MoniStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let movement: Movement
     var body: some View {
         GeometryReader { geometry in
@@ -221,6 +226,7 @@ struct AllocationBar: View {
         }
         .frame(height: 10)
         .clipShape(Capsule())
+        .animation(reduceMotion || store.profile.reduceMotion == true ? nil : .easeOut(duration: 0.25), value: movement.allocations)
         .accessibilityHidden(true)
     }
 }

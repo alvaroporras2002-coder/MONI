@@ -49,7 +49,9 @@ public enum BudgetEngine {
     }
 
     private static func line(_ rule: BudgetRule, reserved: MinorUnits, requested: MinorUnits) -> Allocation {
-        Allocation(title: rule.title, category: rule.category, destination: rule.destination ?? Destination(.rule,rule.id), reserved: reserved, requested: requested)
+        var allocation = Allocation(title: rule.title, category: rule.category, destination: rule.destination ?? Destination(.rule,rule.id), reserved: reserved, requested: requested)
+        allocation.ruleID = rule.id
+        return allocation
     }
 }
 
@@ -103,9 +105,10 @@ public struct PeriodSummary: Equatable {
             switch entry.kind {
             case .income, .extra:
                 income += entry.amount
-                savings += entry.allocations.filter { $0.destination.kind == .goal }.reduce(0) { $0 + $1.reserved }
+                savings += entry.allocations.filter { $0.destination.kind == .goal || $0.destination == SurplusBucket.emergency.destination || $0.destination == SurplusBucket.investment.destination }.reduce(0) { $0 + $1.reserved }
             case .expense, .debtPayment:
                 outflow += entry.amount
+                if entry.destination == SurplusBucket.emergency.destination || entry.destination == SurplusBucket.investment.destination { savings -= entry.amount }
                 byCategory[entry.category, default: 0] += entry.amount
             case .goalDeposit: savings += entry.amount
             case .goalWithdrawal: savings -= entry.amount
@@ -150,7 +153,7 @@ public enum MoniValidationError: LocalizedError {
 
 public extension Ledger {
     func validate() throws {
-        guard version == 1, movements.count <= 50_000, rules.count <= 300, goals.count <= 300, debts.count <= 300,
+        guard profile.surplus?.values.allSatisfy(\.valid) ?? true, version == 1, movements.count <= 50_000, rules.count <= 300, goals.count <= 300, debts.count <= 300,
               Self.unique(rules.map(\.id)), Self.unique(movements.map(\.id)), Self.unique(goals.map(\.id)), Self.unique(debts.map(\.id)) else {
             throw MoniValidationError.invalidData
         }
@@ -194,6 +197,28 @@ public extension Ledger {
                     debtPaid[destination, default: 0] += entry.amount - entry.interest
                 }
             }
+        }
+        for currency in Currency.allCases {
+            guard SurplusBucket.allCases.allSatisfy({ surplusBalance($0,currency: currency) >= 0 }) else { throw MoniValidationError.invalidGoal }
+        }
+        let byID = Dictionary(uniqueKeysWithValues: movements.map { ($0.id,$0) })
+        var linked: [UUID:[UUID:MinorUnits]] = [:]
+        for actual in movements where actual.sourcePayment != nil {
+            let parts = actual.paymentParts
+            guard !parts.isEmpty, parts.count <= 300, parts.allSatisfy({ Self.validMoney($0.amount) }),
+                  parts.reduce(0, { $0 + $1.amount }) == actual.amount else { throw MoniValidationError.invalidData }
+            for part in parts {
+                guard let payment = byID[part.paymentID], payment.kind.isIncome, payment.currency == actual.currency,
+                      payment.allocations.contains(where: { $0.id == part.allocationID && $0.destination == actual.destination }) else {
+                    throw MoniValidationError.invalidData
+                }
+                linked[part.paymentID,default: [:]][part.allocationID,default: 0] += part.amount
+            }
+        }
+        for movement in movements where movement.kind.isIncome {
+            let payments = linked[movement.id] ?? [:]
+            let assigned = movement.allocations.reduce(0) { $0 + max($1.reserved,payments[$1.id,default: 0]) }
+            guard assigned <= movement.amount else { throw MoniValidationError.overAllocated }
         }
         guard saved.values.allSatisfy({ $0 >= 0 }) else { throw MoniValidationError.invalidGoal }
         guard debts.allSatisfy({ debtPaid[Destination(.debt,$0.id), default: 0] <= $0.principal }) else { throw MoniValidationError.invalidDebt }

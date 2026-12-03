@@ -293,3 +293,16 @@ a.pill {
 }
 @keyframes sheet-entry { from { opacity: 0; transform: translateY(10px); } }
 @keyframes confirm { from { opacity: 0; transform: scale(.86); } }
+
+.coord-metrics { display:grid; gap:8px; grid-template-columns:repeat(2,minmax(0,1fr)); margin:8px 0; }
+.coord-metrics .list-row { padding:8px; border:1px solid var(--edge); border-radius:12px; background:var(--card); }
+.coord-details { padding:10px 12px; border:1px solid var(--edge); border-radius:12px; }
+.coord-details summary { min-height:44px; padding:10px 0; cursor:pointer; font-weight:650; color:var(--accent); }
+.coord-details[open] > :not(summary) { margin-top:10px; }
+.coord-delta { padding:10px; border-radius:12px; background:var(--wash); color:var(--accent); }
+.toast-undo { color:inherit; background:transparent; border:0; text-decoration:underline; min-height:44px; margin-inline-start:6px; }
+[data-motion="reduced"] *, [data-motion="reduced"] *::before, [data-motion="reduced"] *::after {
+  animation-duration:0.001ms !important;
+  transition-duration:0.001ms !important;
+  scroll-behavior:auto !important;
+}

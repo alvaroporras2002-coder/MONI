@@ -1,4 +1,6 @@
 import { budget, distributeExtra, estimateDebt, parseAmount, remaining, sum } from './planning.js';
+import { availableReservation, coordinatedBudget, fundedLine, paidAgainst, paidIndex, shiftReservation, sourcesForPayment, splitSurplus, surplusDefaults, surplusNames, surplusPresets, surplusTotals } from './coordination.js';
+import { animateMoni } from './motion.js';
 import { makeReportPdf, reportInterval, reportTotals } from './reports.js';
 
 const KEY = 'moni-web-v1';
@@ -70,7 +72,7 @@ const select = (name, options, value) => `<select name="${name}">${options.map((
 )).join('')}</select>`;
 const field = (label, name, options = '') => `<label><span>${esc(label)}</span><input name="${name}" ${options}></label>`;
 const defaults = () => ({ version:1, currency:'CRC', theme:'system', frequency:'biweekly', rules:[], entries:[], goals:[], debts:[],
-  onboarded:false, name:'', objective:objectives[0], nextPay:'', reminders:false, hideAmounts:false, celebrations:true, haptics:true, allocationMode:'review' });
+  onboarded:false, name:'', objective:objectives[0], nextPay:'', reminders:false, hideAmounts:false, celebrations:true, haptics:true, allocationMode:'review', surplus:{}, reduceMotion:false });
 const labelIcons = {Vivienda:'inicio',Servicios:'bolt',Comida:'food',Transporte:'bus',Deuda:'deudas',Ahorro:'metas',Inversión:'chart'};
 const tile = (symbol,tint='') => `<span class="symbol ${tint}">${icon(icons[symbol] ?? icons.wallet)}</span>`;
 const brand = () => '<div class="brand"><img class="logo-light" src="./web/logo-claro.svg" alt="MONI"><img class="logo-dark" src="./web/logo-oscuro.svg" alt="MONI"></div>';
@@ -99,11 +101,26 @@ try {
 }
 
 let toastTimer;
+let lastAdjustment;
+const surplusOptions = currency => ({...surplusDefaults,...state.surplus?.[currency]});
 let setupStep = 0;
 let setup = { name:'', frequency:'biweekly', currency:'CRC', objective:objectives[0], rules:[] };
 let historyFilter = { search:'', type:'all', period:'all', date:today() };
 let reportFilter = { period:'month', date:today() };
 let helpSearch = '';
+
+function playMotion(key, element = editor.querySelector('form')) {
+  animateMoni(element,key);
+}
+function drawMotion() {
+  const animations = [['.cash .total','total'],['.home-screen .bar','reserve'],['.coord-metrics','paid'],
+    ['.balance-line','free'],['[data-action="surplus-view"]','savings'],['[data-action="expense-detail"] small','carry'],
+    ['[data-action="due-view"]','due'],['progress','progress'],['[data-action="expense-detail"][data-rule^="moni-surplus"]','split'],
+    ['[data-action="expense-detail"][data-rule$="personal"]','personal'],
+    ['[data-action="expense-detail"][data-rule$="emergency"]','emergency'],
+    ['[data-action="period-close"]','closePeriod'],['[data-action="details"]','history']];
+  for (const [selector,key] of animations) playMotion(key,main.querySelector(selector));
+}
 
 function validProfile(data) {
   if (!data || data.version !== 1 || !['CRC','USD'].includes(data.currency) ||
@@ -127,7 +144,14 @@ function validProfile(data) {
       !optional(data.allocationMode,value=>['review','automatic'].includes(value)) ||
       !['onboarded','reminders','hideAmounts','celebrations','haptics'].every(key=>optional(data[key],boolean))) return false;
 
-  const rulesValid = data.rules.every(item => itemValid(item) && category(item.category) && optional(item.dueDay,day) &&
+  const settingsValid = options => options && surplusPresets.some(([key])=>key===options.preset) &&
+    amount(options.personal) && options.personal<=10000 && amount(options.cap) && amount(options.free) &&
+    amount(options.emergencyTarget) && boolean(options.pauseInvestment);
+  if (!optional(data.reduceMotion,boolean) || !optional(data.surplus,settings=>typeof settings==='object' &&
+    Object.entries(settings).every(([key,options])=>named(key,currencyOptions)&&settingsValid(options)))) return false;
+  const bucket = value => optional(value,value=>Object.prototype.hasOwnProperty.call(surplusNames,value));
+
+  const rulesValid = data.rules.every(item => itemValid(item) && category(item.category) && optional(item.dueDay,day) && optional(item.monthly,boolean) &&
     targetType(item.targetType) && optional(item.targetID,string) &&
     ['fixed','percent'].includes(item.mode) && amount(item.value) && (item.mode === 'fixed' || item.value <= 10000));
   const percentValid = currencyOptions.every(([currency]) =>
@@ -137,11 +161,17 @@ function validProfile(data) {
     data.debts.every(item => itemValid(item) && amount(item.amount) && item.amount > 0 &&
       optional(item.minimum,amount) && optional(item.rate,value=>amount(value) && value<=100000) && optional(item.dueDay,day));
   const lineValid = line => line && string(line.label) && string(line.id) && category(line.category) &&
-    amount(line.reserved) && amount(line.requested) && optional(line.limit,amount) &&
+    bucket(line.bucket) && optional(line.cycle,value=>typeof value==='string' && /^\d{4}-\d{2}$/.test(value)) &&
+    optional(line.carried,amount) && optional(line.obligation,amount) && amount(line.reserved) && amount(line.requested) && optional(line.limit,amount) &&
     targetType(line.targetType) && optional(line.targetID,string);
   const entriesValid = data.entries.every(item => itemValid(item) && amount(item.amount) && item.amount > 0 &&
     Object.prototype.hasOwnProperty.call(typeLabels,item.type) && date(item.date) && category(item.category) &&
     optional(item.frequency,frequency) && optional(item.interest,value=>amount(value) && value<=item.amount) &&
+    bucket(item.bucket) && optional(item.changes,changes=>Array.isArray(changes) && changes.length<=500 &&
+      changes.every(change=>change && date(change.date) && string(change.reason) && amount(change.before) && amount(change.after))) &&
+    optional(item.coordinated,boolean) &&
+    optional(item.funding,parts=>Array.isArray(parts)&&parts.length<=300&&parts.every(part=>part&&string(part.entryID)&&string(part.lineID)&&amount(part.amount)&&part.amount>0)&&
+      (parts.length===0||['expense','debt'].includes(item.type)&&sum(parts.map(part=>part.amount))===item.amount)) &&
     optional(item.target,string) && optional(item.sourceEntry,string) && optional(item.ruleID,string) &&
     (Array.isArray(item.lines) && item.lines.length<=300 && item.lines.every(lineValid) && unique(item.lines) && remaining(item.amount,item.lines)>=0 ||
       !['income','extra'].includes(item.type) && item.lines===undefined));
@@ -165,6 +195,17 @@ function validProfile(data) {
   }
   if (!data.rules.every(rule=> !rule.targetType ||
     (rule.targetType==='goal'?goals:debts).get(rule.targetID)?.currency===rule.currency)) return false;
+  if (!currencyOptions.every(([currency])=>Object.values(surplusTotals(data.entries,currency)).every(value=>value>=0))) return false;
+  const linkedPaid=paidIndex(data.entries);
+  const paymentsByID=new Map(data.entries.map(item=>[item.id,item]));
+  for (const actual of data.entries) for (const part of actual.funding??[]) {
+    const payment=paymentsByID.get(part.entryID);
+    if (!payment || payment.currency!==actual.currency || !payment.lines?.some(line=>line.id===part.lineID)) return false;
+  }
+  for (const entry of data.entries) if (entry.type==='income'||entry.type==='extra') {
+    if (sum(entry.lines.map(line=>Math.max(line.reserved,linkedPaid(entry.id,line.id))))>entry.amount &&
+        (entry.coordinated || entry.changes?.length)) return false;
+  }
   return [...goals.values()].every(item=>item.total>=0) &&
     [...debts.values()].every(item=>item.total<=item.amount);
 }
@@ -203,6 +244,7 @@ const route = () => {
 function render() {
   document.documentElement.dataset.theme = state.theme;
   document.documentElement.dataset.celebrations = state.celebrations;
+  document.documentElement.dataset.motion = state.reduceMotion ? 'reduced' : 'full';
   const current = route();
   const inside = state.onboarded && current !== 'informacion';
   tabs.hidden = !inside;
@@ -214,10 +256,12 @@ function render() {
     ajustes: settings, apariencia: appearances, ayuda: help, reportes: reports, informacion: landing };
   const view = current === 'informacion' ? landing : inside ? views[current] : onboarding;
   main.innerHTML = (unavailable ? '<p class="notice">MONI no pudo acceder al almacenamiento. Revisá los permisos del navegador para guardar cambios.</p>' : '') + view();
+  drawMotion();
 }
 window.addEventListener('hashchange', () => {
   render();
   main.focus({preventScroll:true});
+  playMotion('route',main);
   window.scrollTo(0,0);
 });
 window.addEventListener('storage', event => {
@@ -298,21 +342,19 @@ function latestIncome(currency = state.currency) {
     .sort((a,b) => b.date.localeCompare(a.date))[0];
 }
 function paidFor(entryID,lineID) {
-  if (!entryID) return 0;
-  return sum(state.entries.filter(item => ['expense','debt'].includes(item.type) && item.sourceEntry === entryID && item.ruleID === lineID)
-    .map(item => item.amount));
+  return entryID ? paidAgainst(state.entries,entryID,lineID) : 0;
 }
 function allocationList(lines, currency, source = null) {
   if (!lines.length) return '<p class="muted">El ingreso quedó disponible para repartir.</p>';
   return `<div class="allocation-list">${lines.map(line => {
-    const missed = Math.max(0,line.requested-line.reserved);
+    const missed = Math.max(0,line.requested-Math.max(line.reserved,paidFor(source?.id,line.id)));
     const paid = paidFor(source?.id,line.id);
-    const covered = line.targetType && !line.mode ? 'Reservado' :
+    const covered = line.bucket ? 'Del sobrante' : line.targetType && !line.mode ? 'Reservado' :
       line.mode === 'percent' || state.rules.find(rule => rule.id === line.id)?.mode === 'percent' ? 'Porcentaje · cubierto' : 'Fijo · cubierto';
     const label = paid >= Math.max(line.requested,line.reserved) && paid > 0 ? 'Pagado' :
       missed ? 'Faltan ' + shown(missed,currency) : paid > 0 ? 'Pago parcial' : line.reserved ? covered : 'Sin reserva';
     const details = `${tile(labelIcons[line.category],missed ? 'amber' : '')}<div class="row-copy"><strong>${esc(line.label)}</strong>
-      <small class="${missed && label !== 'Pagado' ? 'warn' : ''}">${label}</small></div><strong>${moneySpan(line.reserved,currency)}</strong>`;
+      <small class="${missed && label !== 'Pagado' ? 'warn' : ''}">${label}${line.carried ? ' · Incluye pendiente' : ''}</small></div><strong>${moneySpan(line.reserved,currency)}</strong>`;
     return source ? `<button class="allocation-row" type="button" data-action="expense-detail" data-id="${esc(source.id)}" data-rule="${esc(line.id)}">${details}</button>` :
       `<div class="allocation-row">${details}</div>`;
   }).join('')}</div>`;
@@ -328,13 +370,22 @@ function home() {
   const view = latest
     ? cash('Pago registrado',latest.amount,currency,`${dateLabel(latest.date)} · ${currency}`) + meter(latest.lines,latest.amount)
     : panel(`<h2>Tu primer pago</h2><p class="muted">Registrá cuánto recibiste para ver el reparto según tus prioridades.</p>${action('Registrar pago','income')}`,'soft');
+  const booked = latest ? sum(latest.lines.map(line=>line.reserved)) : 0;
+  const paid = latest ? sum(latest.lines.map(line=>paidFor(latest.id,line.id))) : 0;
+  const available = latest ? latest.amount-sum(latest.lines.map(line=>fundedLine(state.entries,latest,line))) : 0;
+  const pending = latest?.lines.find(line=>line.requested>fundedLine(state.entries,latest,line));
   const allocation = latest
-    ? `<section><h2>Reparto ${state.frequency === 'biweekly' ? 'de la quincena' : 'del pago'}</h2>${allocationList(latest.lines,currency,latest)}
-       <div class="line balance-line"><small>Disponible para repartir</small><strong>${moneySpan(remaining(latest.amount,latest.lines),currency)}</strong></div></section>`
+    ? `<section><h2>Reparto ${state.frequency === 'biweekly' ? 'de la quincena' : 'del pago'}</h2><div class="coord-metrics">
+       ${listInfo('Apartado',shown(booked,currency),'wallet')}${listInfo('Pagado desde este ingreso',shown(paid,currency),'check')}
+       </div>${allocationList(latest.lines,currency,latest)}
+       ${action('Ajustar este reparto','adjust-plan','alt',`data-id="${esc(latest.id)}"`)}
+       <div class="line balance-line"><small>Disponible para repartir</small><strong>${moneySpan(available,currency)}</strong></div></section>`
     : '';
   return `<div class="stack home-screen">
     <div class="title-row"><h1>${esc(homeTitle())}</h1>${settingIcon()}</div>
     ${view}${allocation}
+    ${pending ? rowButton('Próximo paso',pending.label+' · Faltan '+shown(pending.requested-fundedLine(state.entries,latest,pending),currency),'bolt','expense-detail',latest.id,'amber',pending.id) : ''}
+    <div class="actions">${action('Sobrante y ahorro','surplus-view','alt')}${action('Vencimientos','due-view','alt')}</div>
     ${latest ? action('Registrar pago','income') : ''}
     <div class="actions">${action('Ingreso extra','extra','alt')}${action('Registrar gasto','expense','alt')}</div>
     ${currencySwitch()}
@@ -349,16 +400,19 @@ function expenseDetail(entryID, lineID) {
   const line = source?.lines?.find(item => item.id === lineID);
   if (!line) return;
   const rule = state.rules.find(item => item.id === lineID);
+  if (line.bucket) return bucketDetail(line.bucket);
   if (line.targetType === 'goal') return targetDetail('goal',line.targetID??line.id);
   const paid = paidFor(source.id,line.id);
   const due = rule?.dueDay ? 'Día ' + rule.dueDay + ' de cada mes' : 'Sin fecha';
   openForm(line.label,`${cash('Monto reservado',line.reserved,source.currency)}
+    ${line.cycle ? listInfo('Compromiso mensual','El pago puede usar reservas de varios ingresos de '+line.cycle,'clock') : ''}
     ${listInfo('Pago registrado',paid > 0 ? shown(paid,source.currency) : 'Todavía pendiente','check')}
     ${listInfo('Asignación', rule?.mode === 'percent' ? 'Porcentaje automático' : 'Monto fijo','settings')}
     ${listInfo('Vence',due,'bell')}
+    ${action('Ajustar monto','adjust-plan','alt',`data-id="${esc(source.id)}" data-rule="${esc(line.id)}"`)}
     ${rule ? action('Editar gasto','rule','alt',`data-id="${esc(rule.id)}"`) : ''}`,
     'Registrar pago', () => {
-      const prefill = { amount:Math.max(0,line.reserved-paid), sourceEntry:source.id, ruleID:line.id };
+      const prefill = { amount:availableReservation(state.entries,source,line), sourceEntry:source.id, ruleID:line.id };
       if (line.targetType==='debt') return transferForm('debt',line.targetID??line.id,false,null,prefill);
       entryForm('expense', {...prefill,name:line.label,currency:source.currency,category:line.category});
     });
@@ -556,6 +610,7 @@ function reports() {
     <div class="form-grid"><label><span>Período</span>${select('report-period',periods,reportFilter.period)}</label>
     ${field('Fecha','report-date',`type="date" value="${reportFilter.date}" required`)}</div>
     ${currencySwitch()}
+    ${action('Revisar cierre del período','period-close','alt')}
     ${action('Exportar resumen PDF','pdf')}${action('Exportar movimientos CSV','export-report','alt')}
   </div>`;
 }
@@ -584,6 +639,7 @@ function settings() {
     ${listLink('Apariencia',themes.find(([key])=>key===state.theme)?.[1] || 'Según el sistema','moon','#apariencia')}
     ${rowButton('Privacidad','Ocultar saldos','lock','privacy')}
     ${rowButton('Accesibilidad','Movimiento y vibración','chart','accessibility')}
+    ${rowButton('Reglas del sobrante','Gastos personales, Emergencias e Inversión','wallet','surplus-settings')}
     ${rowButton('Datos','Respaldo y exportación','wallet','data')}
     ${rowButton('Modo de reparto',state.allocationMode === 'automatic' ? 'Aplicar al registrar' : 'Confirmar antes de aplicar','check','allocation-mode')}
     ${listLink('Ayuda','Guías y soporte','explorar','#ayuda')}
@@ -623,6 +679,7 @@ function openForm(title, contents, submit, onSubmit) {
     onSubmit(new FormData(event.currentTarget), event.currentTarget);
   });
   if (!editor.open) editor.showModal();
+  playMotion(title === 'Confirmá el ajuste' ? 'compare' : title === 'Próximos vencimientos' ? 'due' : 'sheet');
 }
 function dialogueError(message) {
   const output = editor.querySelector('[data-error]');
@@ -632,6 +689,7 @@ function dialogueError(message) {
 }
 function entryForm(type, prefill = {}, existing = null) {
   const source = existing || prefill;
+  const quick = !existing && !source.sourceEntry;
   if (existing && ['goal','withdrawal','debt'].includes(type)) return transferForm(type==='debt'?'debt':'goal',existing.target,type==='withdrawal',existing);
   const label = existing ? 'Editar movimiento' : type === 'income' ? 'Registrar pago' :
     type === 'extra' ? 'Registrar extra' : source.sourceEntry ? 'Registrar pago' : 'Registrar gasto';
@@ -639,11 +697,13 @@ function entryForm(type, prefill = {}, existing = null) {
   const fixedCurrency = Boolean(existing || source.sourceEntry);
   openForm(label,`
     ${field(type === 'expense' ? 'Monto del gasto' : 'Monto recibido','amount',`inputmode="decimal" required placeholder="0,00" value="${source.amount ? formNumber(source.amount) : ''}"`)}
+    ${type==='expense' ? `<label class="field-box"><span>Categoría</span>${select('category',categories.map(x=>[x,x]),source.category??'Otro')}</label>` : ''}
+    ${quick?'<details class="coord-details"><summary>Más detalles</summary>':''}
     <label class="field-box"><span>Moneda</span>${fixedCurrency ? `<strong>${source.currency}</strong>` : select('currency',currencyOptions,source.currency ?? state.currency)}</label>
     ${field(type === 'expense' ? 'Concepto' : 'Origen','name',`type="text" maxlength="100" value="${esc(source.name || '')}" placeholder="${type === 'income' ? 'Pago principal' : type === 'extra' ? 'Trabajo adicional' : 'Concepto'}"`)}
     ${field('Fecha','date',`type="date" value="${source.date ?? today()}" max="${today()}" required`)}
     ${type === 'income' ? `<label class="field-box"><span>Período</span>${select('frequency',frequencyOptions,source.frequency ?? state.frequency)}</label>` : ''}
-    ${type === 'expense' ? `<label class="field-box"><span>Categoría</span>${select('category',categories.map(x => [x,x]),source.category ?? 'Otro')}</label>` : ''}
+    ${quick?'</details>':''}
     ${type !== 'expense' ? '<p class="muted">Podés editar el plan antes de confirmarlo.</p>' : ''}
   `, forward, data => {
     const amount = parseAmount(data.get('amount'));
@@ -656,12 +716,15 @@ function entryForm(type, prefill = {}, existing = null) {
     if (type === 'expense' || type === 'debt' || type === 'goal' || type === 'withdrawal') return saveEntry(entry,existing);
     if (existing) return review(entry,entry.lines,existing);
     if (type === 'income') {
-      const lines = budget(amount,entry.currency,activeRules(entry.currency));
+      entry.coordinated=true;
+      const base=coordinatedBudget(entry,activeRules(entry.currency),state.entries);
+      const lines=splitSurplus(entry,base,state.entries,surplusOptions(entry.currency));
       if (state.allocationMode === 'automatic' && !lines.some(line=>line.requested>line.reserved)) return saveEntry({...entry,lines},null);
       return review(entry,lines,null);
     }
     extraPicker(entry);
   });
+  if (quick) playMotion('quick');
 }
 function activeRules(currency) {
   const open = new Set([...targets('goal'),...targets('debt')]
@@ -696,6 +759,7 @@ function extraPicker(entry, strategy = 'split', debtShare = 6250) {
     const share=parseAmount(editor.querySelector('[name="debt-share"]')?.value ?? formNumber(debtShare));
     extraPicker(entry,input.value,share===null || share>10000 ? debtShare : share);
     editor.querySelector('[name="strategy"]:checked')?.focus();
+    playMotion('extra');
   }));
 }
 function review(entry, candidates, existing = null, editing = false) {
@@ -704,6 +768,9 @@ function review(entry, candidates, existing = null, editing = false) {
   const newDestinations=activeRules(entry.currency).filter(rule=>!lines.some(line=>line.id===rule.id));
   openForm(entry.type==='extra' ? 'Confirmá el extra' : 'Revisá el reparto',`
     ${cash(entry.type==='extra' ? 'Monto recibido' : 'Tu pago',entry.amount,entry.currency)}
+    ${entry.coordinated && lines.some(line=>line.bucket) && !editing ? `<details class="coord-details"><summary>¿Por qué este reparto?</summary>
+    <p>Después de tus prioridades y del monto libre que configuraste, repartimos entre Gastos personales y Ahorro. Emergencias se ajusta según tu meta y tu saldo. Tu propuesta se puede cambiar antes de guardar.</p>
+    <div class="actions">${surplusPresets.map(([key,label])=>`<button type="button" class="button alt" data-preset="${key}">${label}</button>`).join('')}</div></details>` : ''}
     ${editing ? lines.map((line,index)=>`<div class="line">
       <label for="allocation-${index}"><strong>${esc(line.label)}</strong><small>${line.requested>line.reserved ? 'Faltan '+shown(line.requested-line.reserved,entry.currency) : 'Monto para reservar'}</small></label>
       <input class="allocation-input" aria-label="Monto para ${esc(line.label)}" id="allocation-${index}" name="allocation-${index}" inputmode="decimal" value="${formNumber(line.reserved)}" required></div>`).join('') : allocationList(lines,entry.currency)}
@@ -722,6 +789,11 @@ function review(entry, candidates, existing = null, editing = false) {
     return edited.some(line=>line.reserved===null) ? null : edited;
   }
   const form=editor.querySelector('form');
+  form.querySelectorAll('[data-preset]').forEach(button=>button.addEventListener('click',()=>{
+    review(entry,splitSurplus(entry,lines,state.entries,{...surplusOptions(entry.currency),preset:button.dataset.preset}),existing);
+    editor.querySelector('details')?.setAttribute('open','');
+    playMotion('preset');
+  }));
   form.querySelector('[data-edit-plan]')?.addEventListener('click',()=>review(entry,lines,existing,true));
   if (editing) {
     form.addEventListener('input',()=>{
@@ -738,6 +810,11 @@ function review(entry, candidates, existing = null, editing = false) {
   }
 }
 function saveEntry(entry, existing = null) {
+  if (entry.sourceEntry && ['expense','debt'].includes(entry.type)) {
+    const sources=sourcesForPayment(entry,state.entries);
+    if (!sources) return dialogueError('El pago supera las reservas y el dinero libre que podés usar en este compromiso.');
+    entry={...entry,funding:sources};
+  }
   const error=transact(next=>{
     if (existing) {
       if (!next.entries.some(item=>item.id===existing.id)) throw new Error('El movimiento ya no existe.');
@@ -760,6 +837,7 @@ function saveEntry(entry, existing = null) {
     ${listInfo('Disponible',shown(remaining(entry.amount,entry.lines),entry.currency),'wallet')}
     ${pending ? alertBox('Próximo paso · Faltan '+shown(pending.requested-pending.reserved,entry.currency)+' para '+pending.label+'.') : ''}
   `,'Ir a Inicio',()=>{editor.close();location.hash='inicio';render();});
+  if (state.celebrations) playMotion('milestone',editor.querySelector('.confirmation-mark'));
   if (state.haptics && typeof navigator.vibrate === 'function') navigator.vibrate(12);
 }
 function ruleForm(rule, onboarding = false) {
@@ -773,6 +851,7 @@ function ruleForm(rule, onboarding = false) {
     ${onboarding ? '' : `<label class="field-box"><span>Asignación</span>${select('mode',[['fixed','Monto fijo por pago'],['percent','Porcentaje automático']],rule?.mode ?? 'fixed')}</label>`}
     ${field(onboarding ? 'Monto fijo' : 'Monto fijo o porcentaje','value',`required inputmode="decimal" value="${rule ? formNumber(rule.value) : ''}"`)}
     ${!onboarding && linked.length ? `<label><span>Vincular con una meta o deuda</span>${select('target',[['','Sin vínculo'],...linked],rule?.targetType ? rule.targetType+':'+rule.targetID : '')}</label>` : ''}
+    ${toggle('Completar este monto una vez por mes', 'monthly', rule?.monthly)}
     ${field('Día de vencimiento (opcional)','dueDay',`type="number" min="1" max="31" value="${rule?.dueDay ?? ''}"`)}
     <p class="muted">Moneda del destino · ${dataSet.currency}</p>
     ${rule ? action('Eliminar destino','delete-rule','subtle',`data-id="${esc(rule.id)}"`) : ''}
@@ -786,7 +865,7 @@ function ruleForm(rule, onboarding = false) {
     const link=data.get('target');
     const targetType=link ? link.slice(0,4) : undefined;
     const targetID=link ? link.slice(5) : undefined;
-    const updated={targetType,targetID,id:rule?.id ?? id(),name,value,mode,category:data.get('category'),currency:dataSet.currency,dueDay:Number(data.get('dueDay'))||null};
+    const updated={targetType,targetID,monthly:mode==='fixed'&&data.has('monthly'),id:rule?.id ?? id(),name,value,mode,category:data.get('category'),currency:dataSet.currency,dueDay:Number(data.get('dueDay'))||null};
     if (onboarding) {
       setup.rules.push(updated);
       editor.close();
@@ -900,10 +979,11 @@ function settingsForm(key) {
     <p class="muted">Los datos de la web se guardan en este navegador. Face ID y el código del dispositivo se configuran en la app nativa.</p>`,'Guardar',data=>
       finish(next=>{next.hideAmounts=data.has('hideAmounts');},'Privacidad guardada.'));
   if (key==='accessibility') return openForm('Accesibilidad',`
+    ${toggle('Reducir movimiento dentro de MONI','reduceMotion',state.reduceMotion)}
     ${toggle('Mostrar celebraciones','celebrations',state.celebrations)}
     ${toggle('Vibrar al confirmar, si el navegador lo permite','haptics',state.haptics)}
     <p class="muted">MONI respeta el ajuste de movimiento reducido de tu dispositivo.</p>`,'Guardar',data=>
-      finish(next=>{next.celebrations=data.has('celebrations');next.haptics=data.has('haptics');},'Preferencias guardadas.'));
+      finish(next=>{next.celebrations=data.has('celebrations');next.reduceMotion=data.has('reduceMotion');next.haptics=data.has('haptics');},'Preferencias guardadas.'));
   if (key==='allocation-mode') return openForm('Modo de reparto',`
     <label class="field-box"><span>Reparto del pago</span>${select('mode',[['review','Confirmar antes de aplicar'],['automatic','Aplicar al registrar']],state.allocationMode)}</label>
     <p class="muted">Si hay faltantes o registrás un extra, siempre se muestra una revisión.</p>`,'Guardar',data=>
@@ -943,22 +1023,233 @@ function supportForm() {
     catch { dialogueError('Seleccioná y copiá el texto desde el campo.'); }
   });
 }
+function surplusSettings() {
+  const currency=state.currency;
+  const options=surplusOptions(currency);
+  const input=(label,key)=>field(label,key,`inputmode="decimal" value="${formNumber(options[key])}" required`);
+  openForm('Reglas del sobrante · '+currency,`
+    <label><span>Propuesta preferida</span>${select('preset',surplusPresets,options.preset)}</label>
+    ${input('Porcentaje para Gastos personales','personal')}
+    ${input('Tope personal por pago (0 = sin tope)','cap')}
+    ${input('Monto que querés dejar libre','free')}
+    ${input('Meta de Emergencias (0 = sin meta)','emergencyTarget')}
+    ${toggle('Pausar aportes a Inversión','pauseInvestment',options.pauseInvestment)}
+    <p class="muted">El resto se separa para Emergencias e Inversión después de cubrir tus prioridades. Los cambios aplican a los próximos pagos.</p>
+  `,'Guardar reglas',data=>{
+    const values=Object.fromEntries(['personal','cap','free','emergencyTarget'].map(key=>[key,parseAmount(data.get(key))]));
+    if (Object.values(values).includes(null)||values.personal>10000) return dialogueError('Revisá los montos. El porcentaje debe estar entre 0 y 100.');
+    finish(next=>{next.surplus={...next.surplus,[currency]:{...values,preset:data.get('preset'),pauseInvestment:data.has('pauseInvestment')}};},'Reglas guardadas.');
+  });
+}
+function surplusView() {
+  const totals=surplusTotals(state.entries,state.currency);
+  const options=surplusOptions(state.currency);
+  openForm('Sobrante y ahorro',`
+    ${rowButton('Gastos personales',shown(totals.personal,state.currency),'wallet','bucket-expense','personal')}
+    ${cash('Ahorro apartado',totals.emergency+totals.investment,state.currency)}
+    ${rowButton('Emergencias',shown(totals.emergency,state.currency)+(options.emergencyTarget?' de '+shown(options.emergencyTarget,state.currency):''),'metas','bucket-expense','emergency')}
+    ${options.emergencyTarget && !state.hideAmounts ? `<progress max="${options.emergencyTarget}" value="${Math.min(totals.emergency,options.emergencyTarget)}" aria-label="Avance de Emergencias"></progress>` : ''}
+    ${rowButton('Inversión',shown(totals.investment,state.currency)+(options.pauseInvestment?' · En pausa':''),'chart','bucket-expense','investment')}
+    ${action('Configurar reparto','surplus-settings','alt')}
+  `,'Listo',()=>editor.close());
+}
+function bucketDetail(bucket) {
+  if (!Object.prototype.hasOwnProperty.call(surplusNames,bucket)) return;
+  const currency=state.currency;
+  const total=surplusTotals(state.entries,currency)[bucket];
+  const latest=latestIncome(currency);
+  const contribution=sum((latest?.lines??[]).filter(line=>line.bucket===bucket).map(line=>line.reserved));
+  openForm(surplusNames[bucket],`
+    ${cash('Saldo disponible en la categoría',total,currency)}
+    ${listInfo('Último pago',shown(contribution,currency),'metas')}
+    ${field(bucket==='personal'?'Monto del gasto':'Monto utilizado','amount','inputmode="decimal"')}
+    ${field('Concepto','name','maxlength="100"')}
+    <p class="muted">Registrá aquí una salida de esta reserva. En Inversión, apartar dinero para invertir y registrar una salida son acciones separadas.</p>
+    ${action('Volver a ahorro','surplus-view','subtle')}
+  `,'Registrar salida',data=>{
+    const amount=parseAmount(data.get('amount'));
+    if (!amount || amount>total) return dialogueError('Ingresá un monto dentro del saldo de esta categoría.');
+    saveEntry({id:id(),type:'expense',bucket,amount,currency,date:today(),name:data.get('name').trim()||surplusNames[bucket],
+      category:{personal:'Personal',emergency:'Ahorro',investment:'Inversión'}[bucket],lines:[]});
+  });
+}
+function nextDueDate(day, reference) {
+  const selected=new Date(reference+'T12:00:00');
+  const dateFor=offset=>{
+    const month=new Date(selected.getFullYear(),selected.getMonth()+offset,1,12);
+    const last=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
+    month.setDate(Math.min(last,day));
+    return month;
+  };
+  return dateFor(0)<selected?dateFor(1):dateFor(0);
+}
+function dueView() {
+  const next=state.nextPay && state.nextPay>=today() ? new Date(state.nextPay+'T12:00:00') : null;
+  const formatter=new Intl.DateTimeFormat('es-CR',{dateStyle:'medium'});
+  const due=state.rules.filter(rule=>rule.currency===state.currency && rule.dueDay)
+    .map(rule=>({rule,date:nextDueDate(rule.dueDay,today())})).sort((a,b)=>a.date-b.date);
+  openForm('Próximos vencimientos',`
+    <p class="muted">${next?'Próximo cobro · '+formatter.format(next):'Configurá la fecha del próximo cobro para destacar los vencimientos que ocurren antes.'}</p>
+    ${due.map(({rule,date})=>rowButton(rule.name,formatter.format(date)+(next&&date<=next?' · Antes o el día del cobro':''),'bell','rule',rule.id)).join('')||'<p>Agregá un día de vencimiento a tus gastos para verlos aquí.</p>'}
+    ${action('Configurar próximo cobro','reminders','alt')}
+  `,'Listo',()=>editor.close());
+}
+function periodClose() {
+  const rows=selectedEntries(reportFilter);
+  const totals=reportTotals(rows);
+  const latest=rows.find(entry=>entry.type==='income');
+  const lines=latest?.lines??[];
+  openForm('Resumen de cierre',`
+    ${listInfo('Entró',shown(totals.income,state.currency),'wallet')}
+    ${listInfo('Salió',shown(totals.spending,state.currency),'movimientos')}
+    ${listInfo('Apartado durante el período',shown(totals.reserved,state.currency),'metas')}
+    <h3>Pendientes del último pago del período</h3>
+    ${lines.filter(line=>line.requested>fundedLine(state.entries,latest,line)).map(line=>
+      listInfo(line.label,shown(line.requested-fundedLine(state.entries,latest,line),state.currency),'bell')).join('')||'<p class="muted">Sin pendientes en ese pago.</p>'}
+    <p class="muted">El siguiente pago toma en cuenta lo que todavía falta cubrir en tus reglas activas.</p>
+  `,'Listo',()=>editor.close());
+}
+function adjustPlan(entry, initialRule = '') {
+  if (!['income','extra'].includes(entry.type)||!entry.lines?.length) return;
+  const choices=entry.lines.map(line=>[line.id,line.label]);
+  const current=entry.lines.find(line=>line.id===initialRule)??entry.lines[0];
+  openForm('Ajustar reparto',`
+    <label><span>Operación</span>${select('operation',[['move','Mover entre destinos'],['release','Liberar reserva'],['discount','Descuento o corrección a la baja'],['charge','Cargo adicional o corrección al alza'],['assign','Repartir el dinero libre']], 'move')}</label>
+    <label><span>Destino de origen o gasto a corregir</span>${select('from',choices,current.id)}</label>
+    <label><span>Destino que recibe el dinero (solo al mover)</span>${select('to',[['','Seleccioná un destino'],...choices],'')}</label>
+    ${field('Monto','amount','inputmode="decimal" placeholder="0,00"')}
+    ${field('Motivo','reason','required maxlength="100" placeholder="Ej. corrección de la factura"')}
+    ${toggle('Actualizar también el monto fijo de pagos futuros al corregir','repeat',false)}
+  `,'Revisar ajuste',data=>{
+    const operation=data.get('operation');
+    const line=entry.lines.find(item=>item.id===data.get('from'));
+    const to=data.get('to');
+    const rule=state.rules.find(rule=>rule.id===line?.id && rule.mode==='fixed');
+    const amount=parseAmount(data.get('amount'));
+    const minimum=paidFor(entry.id,line?.id);
+    const reason=data.get('reason').trim();
+    const options=surplusOptions(entry.currency);
+    if (!line||!reason) return dialogueError('Elegí un destino y escribí un motivo.');
+    if (operation!=='assign' && !amount) return dialogueError('Ingresá un monto mayor a cero.');
+    let lines;
+    let ruleValue;
+    if (operation==='assign') {
+      const without=entry.lines.filter(line=>!line.bucket);
+      const existingBuckets=entry.lines.filter(item=>item.bucket);
+      const available=entry.amount-sum(entry.lines.map(item=>fundedLine(state.entries,entry,item)))-options.free;
+      if (available<=0) return dialogueError('No queda dinero adicional para repartir.');
+      const personal=existingBuckets.find(line=>line.bucket==='personal')?.reserved??0;
+      const extra=splitSurplus({...entry,amount:available},[],state.entries,{...options,free:0},personal);
+      lines=[...without,...extra.map(item=>{
+        const previous=existingBuckets.find(old=>old.bucket===item.bucket);
+        return {...item,reserved:(previous?.reserved??0)+item.reserved};
+      })];
+    } else if (operation==='move'||operation==='release') {
+      if (operation==='move'&&!to) return dialogueError('Elegí el destino que recibe el dinero.');
+      lines=shiftReservation(entry.lines,line.id,operation==='move'?to:'',amount,minimum);
+    } else {
+      if (!rule||line.bucket) return dialogueError('La corrección se aplica a un gasto fijo configurado.');
+      const delta=operation==='charge'?amount:-amount;
+      const requested=line.requested+delta;
+      if (requested<minimum || requested>99999999999 ||
+          (line.obligation!=null && (line.obligation+delta<0||line.obligation+delta>99999999999))) {
+        return dialogueError('El ajuste dejaría el gasto por debajo de lo pagado o fuera del rango.');
+      }
+      const free=Math.max(0,entry.amount-sum(entry.lines.map(item=>fundedLine(state.entries,entry,item))));
+      const reserved=Math.max(minimum,Math.min(requested,line.reserved+free));
+      lines=entry.lines.map(item=>item.id===line.id?{...item,requested,reserved,
+        obligation:item.obligation==null?undefined:item.obligation+delta}:item);
+      if (data.has('repeat')) {
+        ruleValue=rule.value+delta;
+        if (ruleValue<=0||ruleValue>99999999999) return dialogueError('El monto fijo futuro debe quedar por encima de cero y dentro del rango.');
+      }
+    }
+    if (!lines) return dialogueError('El ajuste supera la reserva disponible o afecta un pago ya registrado.');
+    const before=entry.amount-sum(entry.lines.map(item=>fundedLine(state.entries,entry,item)));
+    const after=entry.amount-sum(lines.map(item=>fundedLine(state.entries,entry,item)));
+    if (after<0) return dialogueError('El ajuste supera el dinero del pago.');
+    const compared=lines.filter(item=>{
+      const old=entry.lines.find(prev=>prev.id===item.id);
+      return (old?.reserved??0)!==item.reserved || (old?.requested??0)!==item.requested;
+    });
+    const detail=compared.map(item=>{
+      const previous=entry.lines.find(prev=>prev.id===item.id);
+      return listInfo(item.label,shown(previous?.reserved??0,entry.currency)+' → '+shown(item.reserved,entry.currency)+
+        ((previous?.requested??0)!==item.requested?' · Por cubrir '+shown(item.requested,entry.currency):''),'movimientos');
+    }).join('');
+    const difference=after-before;
+    openForm('Confirmá el ajuste',`
+      <p>${esc(reason)}</p>${detail}
+      ${listInfo('Libre antes y después',shown(Math.max(0,before),entry.currency)+' → '+shown(after,entry.currency),'wallet')}
+      ${difference ? `<p class="coord-delta">${difference>0?'+':'−'}${shown(Math.abs(difference),entry.currency)} libres</p>` : ''}
+      ${ruleValue!==undefined ? listInfo('Monto fijo para futuros pagos',shown(ruleValue,entry.currency),'settings') : ''}
+    `,'Aplicar ajuste',()=>{
+      const snapshot=JSON.parse(JSON.stringify(state));
+      if (finish(next=>{
+        next.entries=next.entries.map(item=>item.id===entry.id?{...item,lines,changes:[...(item.changes??[]),
+          {date:today(),reason,before:Math.max(0,before),after}]}:item);
+        if (ruleValue!==undefined) next.rules=next.rules.map(item=>item.id===rule.id?{...item,value:ruleValue}:item);
+      },'Ajuste guardado.')) {
+        lastAdjustment={snapshot,version:storedProfile};
+        const undo=document.createElement('button');
+        undo.type='button';
+        undo.className='toast-undo';
+        undo.dataset.action='undo-adjustment';
+        undo.textContent='Deshacer';
+        status.append(' ',undo);
+        playMotion(operation==='release'?'release':'transfer',status);
+      }
+    });
+    playMotion('delta',editor.querySelector('.coord-delta'));
+  });
+}
+function undoAdjustment() {
+  if (!lastAdjustment||lastAdjustment.version!==storedProfile) return notify('El saldo cambió después de ese ajuste.');
+  const snapshot=lastAdjustment.snapshot;
+  if (finish(next=>Object.assign(next,snapshot),'Ajuste deshecho.')) {
+    lastAdjustment=null;
+    playMotion('undo',status);
+  }
+}
+
 function movementDetail(entry) {
   openForm('Movimiento registrado',`
     ${cash(typeLabels[entry.type],entry.amount,entry.currency)}
-    <strong>${esc(entry.name)}</strong><p class="muted">${dateLabel(entry.date)} · ${entry.currency}</p>
+    <strong>${esc(entry.name)}</strong>
+    ${entry.sourceEntry ? '<p class="muted">Vinculado a una reserva del reparto.</p>' : ''}
+    ${entry.changes?.length ? `<details class="coord-details"><summary>Historial de ajustes</summary>${entry.changes.map(change=>
+      listInfo(change.reason,dateLabel(change.date)+' · '+shown(change.before,entry.currency)+' → '+shown(change.after,entry.currency),'movimientos')).join('')}</details>` : ''}
+    ${entry.lines?.length ? action('Ajustar reparto','adjust-plan','alt',`data-id="${esc(entry.id)}"`) : ''}
+    <p class="muted">${dateLabel(entry.date)} · ${entry.currency}</p>
     ${entry.lines?.length ? allocationList(entry.lines,entry.currency,entry) : ''}
     ${action('Editar movimiento','edit-entry','alt',`data-id="${esc(entry.id)}"`)}
     ${action('Eliminar movimiento','remove-entry','subtle',`data-id="${esc(entry.id)}"`)}
   `,'Listo',()=>editor.close());
 }
 
+document.addEventListener('toggle',event=>{
+  if (event.target.matches?.('.coord-details[open]')) playMotion('explanation',event.target);
+},true);
+editor.addEventListener('change',event=>{
+  if (event.target.name==='repeat') playMotion('repeat',event.target.closest('label'));
+  if (event.target.name==='pauseInvestment') playMotion('pause',event.target.closest('label'));
+});
 document.addEventListener('click',event=>{
   if (event.target.closest('[data-close-editor]')) editor.close();
   const control=event.target.closest('[data-action]');
   if (!control || control.disabled) return;
   const {action:key,id:target}=control.dataset;
+  const animations={'surplus-settings':'cap','pause-goal':'pause','allocation-mode':'mode','period-close':'closePeriod',
+    'simulate-debt':'simulator','bucket-expense':'savings','expense-detail':'next'};
+  if (animations[key]) requestAnimationFrame(()=>playMotion(animations[key],editor.open?editor.querySelector('form'):main.querySelector('.cash')));
   const entry=()=>state.entries.find(item=>item.id===target);
+  if (key==='adjust-plan' && entry()) return adjustPlan(entry(),control.dataset.rule);
+  if (key==='undo-adjustment') return undoAdjustment();
+  if (key==='surplus-view') return surplusView();
+  if (key==='surplus-settings') return surplusSettings();
+  if (key==='bucket-expense') return bucketDetail(target);
+  if (key==='due-view') return dueView();
+  if (key==='period-close') return periodClose();
   if (key==='close') return editor.close();
   if (key==='setup-back' || key==='setup-next' && setupStep<4) {
     setupStep+=key==='setup-back' ? -1 : 1; return render();
@@ -1013,6 +1304,7 @@ document.addEventListener('click',event=>{
   if (key==='export-report') return exportRows(selectedEntries(reportFilter));
   if (key==='details'&&entry()) return movementDetail(entry());
   if (key==='edit-entry'&&entry()) return entryForm(entry().type,{},entry());
+  if (key==='remove-entry' && state.entries.some(item=>item.sourceEntry===target || item.funding?.some(part=>part.entryID===target))) return notify('Este pago tiene salidas vinculadas. Editá esas salidas antes de eliminarlo.');
   if (key==='remove-entry') return openForm('Eliminar movimiento','<p>MONI actualizará el plan y los saldos según tus movimientos.</p>','Eliminar movimiento',()=>finish(next=>{
     next.entries=next.entries.filter(item=>item.id!==target);
   },'Movimiento eliminado.'));

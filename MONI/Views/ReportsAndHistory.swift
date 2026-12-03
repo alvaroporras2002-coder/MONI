@@ -123,6 +123,20 @@ struct MovementDetailView: View {
                         AmountText(value: movement.unassigned, currency: movement.currency)
                     } label: { Text("Disponible para repartir") }
                 }
+                if !movement.allocations.isEmpty {
+                    NavigationLink("Ajustar reparto") { RepartitionEditor(paymentID: movement.id) }
+                }
+            }
+            if let adjustments = movement.adjustments, !adjustments.isEmpty {
+                Panel {
+                    DisclosureGroup("Historial de ajustes") {
+                        ForEach(adjustments.indices.reversed(), id: \.self) { index in
+                            let item = adjustments[index]
+                            Text(item.reason).font(.headline)
+                            Text(item.date.formatted(date: .abbreviated,time: .shortened)).font(.caption)
+                        }
+                    }
+                }
             }
             PrimaryButton("Editar movimiento", icon: "pencil") { editing = true }
             Button("Eliminar movimiento", role: .destructive) { deleting = true }
@@ -201,6 +215,19 @@ struct ReportsView: View {
                 Divider()
                 line("Ingresos menos gastos y abonos", totals.net)
                 Text("Los aportes a metas son dinero apartado y se muestran por separado.").font(.caption).foregroundStyle(Moni.muted)
+            }
+            Panel {
+                DisclosureGroup("Cierre del período") {
+                    line("Entró", totals.income)
+                    line("Salió", totals.outflow)
+                    line("Total apartado", entries.flatMap(\.allocations).reduce(0) { $0 + $1.reserved })
+                    if let latest = entries.filter({ $0.kind == .income }).max(by: { $0.date < $1.date }) {
+                        ForEach(latest.allocations) { item in
+                            let pending = item.requested-max(item.reserved,store.ledger.paid(for: latest,allocation: item))
+                            if pending > 0 { line(item.title+" · Pendiente", pending) }
+                        }
+                    }
+                }
             }
             Panel {
                 Text("Comparación con el período anterior").font(.headline)

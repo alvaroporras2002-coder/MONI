@@ -29,6 +29,7 @@ struct SettingsView: View {
             }
             Section("Reparto") {
                 NavigationLink("Gastos y prioridades") { BudgetRulesView() }
+                NavigationLink("Reglas del sobrante") { SurplusSettingsView(currency: store.profile.currency, options: store.ledger.surplusOptions(currency: store.profile.currency)) }
                 Picker("Modo de reparto", selection: profile(\.allocationBehavior)) {
                     ForEach(AllocationBehavior.allCases) { value in Text(value.rawValue).tag(value) }
                 }
@@ -39,6 +40,8 @@ struct SettingsView: View {
                 Picker("Tema", selection: profile(\.appearance)) {
                     ForEach(Appearance.allCases) { value in Text(value.rawValue).tag(value) }
                 }
+                Toggle("Reducir movimiento en MONI", isOn: Binding(get: { store.profile.reduceMotion == true },
+                    set: { value in store.change { $0.profile.reduceMotion = value } }))
                 Toggle("Vibración al confirmar", isOn: profile(\.haptics))
                 Toggle("Celebrar hitos", isOn: profile(\.celebrations))
                 Toggle("Mostrar mi racha semanal", isOn: profile(\.showStreak))
@@ -188,6 +191,7 @@ struct RuleEditor: View {
     @State private var category: BudgetCategory
     @State private var day: Int
     @State private var related: Destination?
+    @State private var monthly: Bool
 
     init(rule: BudgetRule?, defaultCurrency: Currency, fixedOnly: Bool = false, onSave: @escaping (BudgetRule) -> Bool) {
         self.rule = rule
@@ -200,6 +204,7 @@ struct RuleEditor: View {
         _category = State(initialValue: rule?.category ?? .housing)
         _day = State(initialValue: rule?.dueDay ?? 0)
         _related = State(initialValue: rule?.destination)
+        _monthly = State(initialValue: rule?.monthly == true)
     }
 
     private var targets: [NamedDestination] {
@@ -236,7 +241,10 @@ struct RuleEditor: View {
                         ForEach(RuleMode.allCases) { Text($0.rawValue).tag($0) }
                     }
                 }
-                if mode == .fixed { MoneyField(title: "Monto fijo", value: $value, currency: currency) }
+                if mode == .fixed {
+                    MoneyField(title: "Monto fijo", value: $value, currency: currency)
+                    Toggle("Completar este monto una vez por mes", isOn: $monthly)
+                }
                 else { TextField("Porcentaje del sobrante", text: $value).keyboardType(.decimalPad) }
             }
             PrimaryButton("Guardar destino", icon: "checkmark") { save() }.listRowBackground(Color.clear)
@@ -260,6 +268,7 @@ struct RuleEditor: View {
         }
         var next = BudgetRule(title: String(name.prefix(120)), currency: currency, category: category, mode: mode, value: amount,
                               dueDay: day > 0 && related == nil ? day : nil, destination: related)
+        next.monthly = mode == .fixed && monthly
         if let rule { next.id = rule.id }
         if onSave(next) { dismiss() }
     }
@@ -271,6 +280,67 @@ struct DayPicker: View {
         Picker("Día de vencimiento", selection: $selection) {
             Text("Sin vencimiento").tag(0)
             ForEach(1...31, id: \.self) { Text("Día \($0)").tag($0) }
+        }
+    }
+}
+
+struct SurplusSettingsView: View {
+    @EnvironmentObject private var store: MoniStore
+    @Environment(\.dismiss) private var dismiss
+    let currency: Currency
+    @State private var preset: SurplusPreset
+    @State private var personal: String
+    @State private var cap: String
+    @State private var free: String
+    @State private var target: String
+    @State private var paused: Bool
+
+    init(currency: Currency, options: SurplusOptions) {
+        self.currency = currency
+        _preset = State(initialValue: options.preset)
+        _personal = State(initialValue: MoneyInput.string(options.personalShare))
+        _cap = State(initialValue: MoneyInput.string(options.personalCap))
+        _free = State(initialValue: MoneyInput.string(options.free))
+        _target = State(initialValue: MoneyInput.string(options.emergencyTarget))
+        _paused = State(initialValue: options.pauseInvestment)
+    }
+
+    var body: some View {
+        Form {
+            Picker("Propuesta preferida",selection: $preset) {
+                ForEach(SurplusPreset.allCases) { Text($0.rawValue).tag($0) }
+            }
+            TextField("Porcentaje para personales",text: $personal).keyboardType(.decimalPad)
+            MoneyField(title: "Tope personal (0 = sin tope)", value: $cap, currency: currency)
+            MoneyField(title: "Monto que queda libre", value: $free, currency: currency)
+            MoneyField(title: "Meta de Emergencias", value: $target, currency: currency)
+            Toggle("Pausar aportes a Inversión",isOn: $paused)
+            Text("Se aplica después de cubrir las prioridades. Los cambios se usan en tus próximos pagos.")
+                .font(.footnote)
+            PrimaryButton("Guardar reglas", icon: "checkmark") { save() }
+        }
+        .scrollContentBackground(.hidden)
+        .background(Moni.paper)
+        .navigationTitle("Reglas del sobrante · "+currency.rawValue)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func save() {
+        guard let share = MoneyInput.parse(personal), share <= 10_000,
+              let cap = MoneyInput.parse(cap), let free = MoneyInput.parse(free),
+              let target = MoneyInput.parse(target) else {
+            store.message = "Revisá los montos y el porcentaje."
+            return
+        }
+        var options = SurplusOptions()
+        options.preset = preset
+        options.personalShare = share
+        options.personalCap = cap
+        options.free = free
+        options.emergencyTarget = target
+        options.pauseInvestment = paused
+        if store.change({ $0.profile.surplus = ($0.profile.surplus ?? [:]).merging([currency.rawValue:options]) { _, new in new } }) {
+            dismiss()
         }
     }
 }

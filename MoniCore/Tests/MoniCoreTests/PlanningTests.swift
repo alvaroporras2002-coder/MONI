@@ -80,6 +80,23 @@ final class PlanningTests: XCTestCase {
         XCTAssertNil(Payoff.estimate(balance:120_000,annualRateBasisPoints:1_200,monthlyPayment:1_200))
     }
 
+    func testMonthlyCoordinationAndSurplus() {
+        var ledger = Ledger()
+        var rent = BudgetRule(title: "Alquiler",currency: .crc,category: .housing,mode: .fixed,value: 100_000)
+        rent.monthly = true
+        ledger.rules = [rent]
+        let calendar = Calendar.current
+        let start = calendar.date(from: DateComponents(year: 2026,month: 12,day: 2))!
+        var first = Movement(title: "Primero",kind: .income,amount: 45_000,currency: .crc,date: start)
+        first.allocations = BudgetEngine.coordinatedPlan(for: first,ledger: ledger).lines
+        ledger.movements = [first]
+        let second = Movement(title: "Segundo",kind: .income,amount: 70_000,currency: .crc,
+            date: calendar.date(byAdding: .day,value: 14,to: start)!)
+        let plan = BudgetEngine.coordinatedPlan(for: second,ledger: ledger)
+        XCTAssertEqual(plan.lines.map(\.reserved),[55_000,3_000,7_200,4_800])
+        XCTAssertEqual(plan.remaining,0)
+    }
+
     func testDecimalInputRejectsGroupedOrAmbiguousAmounts() {
         XCTAssertEqual(MoneyInput.parse("18,59"),1_859)
         XCTAssertEqual(MoneyInput.parse("18.5"),1_850)

@@ -125,7 +125,7 @@ struct WelcomeView: View {
     }
 
     private func go(_ value: Int) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { step = value }
+        withAnimation(reduceMotion || store.profile.reduceMotion == true ? nil : .easeInOut(duration: 0.22)) { step = value }
     }
 }
 
@@ -147,6 +147,10 @@ struct HomeView: View {
                 HStack(spacing: 11) { extraButton; expenseButton }
                 VStack(alignment: .leading, spacing: 11) { extraButton; expenseButton }
             }
+            NavigationLink("Sobrante y ahorro") { SurplusOverview(currency: selected).toolbar(.visible, for: .navigationBar) }
+                .buttonStyle(.bordered)
+            NavigationLink("Próximos vencimientos") { DueOverview(currency: selected).toolbar(.visible, for: .navigationBar) }
+                .buttonStyle(.bordered)
             CurrencyPicker(currency: Binding(get: { selected }, set: { currency = $0 }))
             if store.ledger.rules.isEmpty {
                 EmptyState(title: "Prepará tus prioridades", detail: "Agregá tus gastos fijos y los porcentajes para repartir el sobrante.", icon: "checklist")
@@ -246,13 +250,18 @@ struct HomeView: View {
                 Text("Este pago quedó disponible para repartir. Podés editarlo desde Movimientos.")
                     .font(.subheadline).foregroundStyle(Moni.muted)
             }
+            LabeledContent("Apartado") { AmountText(value: movement.amount-movement.unassigned,currency: selected) }
+                .padding(.vertical, 5)
+            LabeledContent("Pagado desde este ingreso") {
+                AmountText(value: movement.allocations.reduce(0) { $0 + store.ledger.paid(for: movement,allocation: $1) },currency: selected)
+            }.padding(.vertical, 5)
             ForEach(movement.allocations) { item in
                 NavigationLink {
                     AllocationDetailView(item: item, movement: movement)
                 } label: {
                     HStack(spacing: 8) {
                         AllocationRow(item: item, currency: selected,
-                                      paid: store.ledger.amountPaid(toward: item.destination, currency: selected, since: movement.date))
+                                      paid: store.ledger.paid(for: movement,allocation: item))
                         Image(systemName: "chevron.right").font(.caption).foregroundStyle(Moni.muted)
                     }
                     .frame(minHeight: 48)
@@ -263,8 +272,12 @@ struct HomeView: View {
             HStack {
                 Text("Disponible para repartir").foregroundStyle(Moni.muted)
                 Spacer(minLength: 5)
-                AmountText(value: movement.unassigned, currency: selected).fontWeight(.semibold)
+                AmountText(value: store.ledger.freeBalance(of: movement), currency: selected).fontWeight(.semibold)
             }.font(.subheadline).padding(.top, 10)
+            if !movement.allocations.isEmpty {
+                NavigationLink("Ajustar reparto") { RepartitionEditor(paymentID: movement.id).toolbar(.visible, for: .navigationBar) }
+                    .buttonStyle(.bordered).frame(minHeight: 44)
+            }
         }
     }
 }
@@ -280,8 +293,8 @@ struct AllocationDetailView: View {
     let item: Allocation
     let movement: Movement
 
-    private var paid: MinorUnits { store.ledger.amountPaid(toward: item.destination, currency: movement.currency, since: movement.date) }
-    private var suggested: MinorUnits { max(0, item.reserved - paid) }
+    private var paid: MinorUnits { store.ledger.paid(for: movement,allocation: item) }
+    private var suggested: MinorUnits { store.ledger.availableReservation(for: movement,allocation: item) }
 
     var body: some View {
         Page {
@@ -304,7 +317,8 @@ struct AllocationDetailView: View {
             if item.destination.kind == .goal {
                 NavigationLink("Ir a la meta") { GoalDetailView(id: item.destination.id) }.buttonStyle(.borderedProminent)
             } else if item.destination.kind == .debt {
-                NavigationLink("Ver deuda y registrar abono") { DebtDetailView(id: item.destination.id) }.buttonStyle(.borderedProminent)
+                PrimaryButton("Registrar abono", icon: "checkmark") { record = true }
+                NavigationLink("Ver deuda") { DebtDetailView(id: item.destination.id) }.buttonStyle(.bordered)
             } else {
                 PrimaryButton("Registrar pago", icon: "checkmark") { record = true }
             }
@@ -314,9 +328,275 @@ struct AllocationDetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .sheet(isPresented: $record) {
             NavigationStack {
-                EntryEditor(kind: .expense, currency: movement.currency, destination: item.destination,
-                            defaultTitle: item.title, defaultAmount: suggested, defaultCategory: item.category)
+                EntryEditor(kind: item.destination.kind == .debt ? .debtPayment : .expense,
+                            currency: movement.currency, destination: item.destination,
+                            defaultTitle: item.title, defaultAmount: suggested, defaultCategory: item.category,
+                            sourcePayment: movement.id, sourceAllocation: item.id)
             }
         }
     }
+}
+
+private struct SurplusOverview: View {
+    @EnvironmentObject private var store: MoniStore
+    let currency: Currency
+
+    var body: some View {
+        let options = store.ledger.surplusOptions(currency: currency)
+        let emergency = store.ledger.surplusBalance(.emergency,currency: currency)
+        let investment = store.ledger.surplusBalance(.investment,currency: currency)
+        Page {
+            Panel(tint: Moni.elevated) {
+                Text("Ahorro apartado").foregroundStyle(Moni.muted)
+                AmountText(value: emergency+investment,currency: currency).font(.largeTitle.weight(.semibold))
+                if options.emergencyTarget > 0 && !store.profile.hideAmounts {
+                    ProgressView(value: Double(min(emergency,options.emergencyTarget)),total: Double(options.emergencyTarget))
+                        .accessibilityLabel("Meta de Emergencias")
+                }
+            }
+            ForEach(SurplusBucket.allCases) { bucket in
+                let amount = store.ledger.surplusBalance(bucket,currency: currency)
+                Panel {
+                    LabeledContent(bucket.rawValue) { AmountText(value: amount,currency: currency) }
+                    if bucket == .investment && options.pauseInvestment { Text("Aportes en pausa").font(.caption) }
+                    if amount > 0 {
+                        NavigationLink("Registrar salida") {
+                            EntryEditor(kind: .expense,currency: currency,destination: bucket.destination,
+                                        defaultTitle: bucket.rawValue,defaultCategory: bucket.category)
+                        }
+                    }
+                }
+            }
+            NavigationLink("Reglas del sobrante") { SurplusSettingsView(currency: currency,options: options) }.buttonStyle(.bordered)
+        }
+        .navigationTitle("Sobrante y ahorro")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+private struct DueOverview: View {
+    @EnvironmentObject private var store: MoniStore
+    let currency: Currency
+    private var upcoming: [(rule: BudgetRule, date: Date)] {
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        guard let first = calendar.dateInterval(of: .month, for: today)?.start else { return [] }
+        return store.ledger.rules.compactMap { rule -> (BudgetRule, Date)? in
+            guard rule.currency == currency, let day = rule.dueDay else { return nil }
+            func date(for start: Date) -> Date? {
+                let maxDay = calendar.range(of: .day, in: .month, for: start)?.count ?? 28
+                return calendar.date(byAdding: .day,value: min(day,maxDay)-1,to: start)
+            }
+            if let current = date(for: first), current >= today { return (rule,current) }
+            guard let next = calendar.date(byAdding: .month,value: 1,to: first), let result = date(for: next) else { return nil }
+            return (rule,result)
+        }.sorted { $0.1 < $1.1 }
+    }
+
+    var body: some View {
+        Page {
+            if let next = store.profile.nextPayDate {
+                Text("Próximo cobro · " + next.formatted(date: .abbreviated,time: .omitted))
+            }
+            if upcoming.isEmpty { Text("Agregá un día de vencimiento a tus gastos fijos.") }
+            ForEach(upcoming.map { $0.rule }) { rule in
+                if let date = upcoming.first(where: { $0.rule.id == rule.id })?.date {
+                    Panel {
+                        Label(rule.title,systemImage: "calendar").font(.headline)
+                        Text(date.formatted(date: .abbreviated,time: .omitted))
+                        if let next = store.profile.nextPayDate, next >= Calendar.current.startOfDay(for: .now), date <= next {
+                            StatusNote(title: "Antes o el día del próximo cobro",warning: true)
+                        }
+                    }
+                }
+            }
+        }
+        .navigationTitle("Vencimientos")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+struct RepartitionEditor: View {
+    @EnvironmentObject private var store: MoniStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let paymentID: UUID
+    @State private var operation: AdjustmentOperation = .move
+    @State private var from: UUID?
+    @State private var to: UUID?
+    @State private var amount = ""
+    @State private var reason = ""
+    @State private var repeatChange = false
+    @State private var candidate: Proposal?
+    @State private var undo: Undo?
+
+    private var payment: Movement? { store.ledger.movements.first { $0.id == paymentID } }
+
+    var body: some View {
+        Page {
+            if let payment, let candidate {
+                Panel {
+                    Text(candidate.reason).font(.headline)
+                    LabeledContent("Libre antes") { AmountText(value: candidate.before,currency: payment.currency) }
+                    LabeledContent("Libre después") { AmountText(value: candidate.after,currency: payment.currency) }
+                    ForEach(candidate.movement.allocations) { line in
+                        if let previous = payment.allocations.first(where: { $0.id == line.id }), previous.reserved != line.reserved || previous.requested != line.requested {
+                            LabeledContent(line.title) {
+                                VStack(alignment: .trailing) {
+                                    AmountText(value: previous.reserved,currency: payment.currency)
+                                    AmountText(value: line.reserved,currency: payment.currency)
+                                }
+                            }
+                        }
+                    }
+                }
+                PrimaryButton("Aplicar ajuste",icon: "checkmark") { apply(candidate) }
+                Button("Volver a editar") { self.candidate = nil }.frame(minHeight: 44)
+            } else if let payment {
+                Panel {
+                    Picker("Operación",selection: $operation) {
+                        ForEach(AdjustmentOperation.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    if operation != .assign {
+                        Picker("Destino de origen",selection: $from) {
+                            Text("Seleccioná").tag(nil as UUID?)
+                            ForEach(payment.allocations) { Text($0.title).tag(Optional($0.id)) }
+                        }
+                        if operation == .move {
+                            Picker("Destino que recibe",selection: $to) {
+                                Text("Seleccioná").tag(nil as UUID?)
+                                ForEach(payment.allocations.filter { $0.id != from }) { Text($0.title).tag(Optional($0.id)) }
+                            }
+                        }
+                        MoneyField(title: "Monto",value: $amount,currency: payment.currency)
+                    }
+                    TextField("Motivo del ajuste",text: $reason)
+                    if operation == .charge || operation == .discount {
+                        Toggle("Modificar también el monto fijo futuro",isOn: $repeatChange)
+                    }
+                }
+                PrimaryButton("Revisar ajuste",icon: "arrow.right") { preview(payment) }
+                if let undo, undo.saved == store.ledger {
+                    Button("Deshacer último ajuste",systemImage: "arrow.uturn.backward") {
+                        if store.change({ $0 = undo.previous }) { self.undo = nil }
+                    }.frame(minHeight: 44)
+                }
+                if let log = payment.adjustments, !log.isEmpty {
+                    Panel {
+                        DisclosureGroup("Historial de ajustes") {
+                            ForEach(log.indices.reversed(),id: \.self) { index in
+                                Text(log[index].reason)
+                                Text(log[index].date.formatted(date: .abbreviated,time: .shortened)).font(.caption)
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text("Este pago ya no está disponible.")
+            }
+        }
+        .navigationTitle("Ajustar reparto")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func preview(_ payment: Movement) {
+        let note = String(cleanText(reason).prefix(120))
+        guard !note.isEmpty else { store.message = "Escribí un motivo para el ajuste."; return }
+        var draft = payment
+        let before = store.ledger.freeBalance(of: payment)
+        var changedRule: BudgetRule?
+        if operation == .assign {
+            let options = store.ledger.surplusOptions(currency: payment.currency)
+            let available = before - options.free
+            guard available > 0 else { store.message = "No queda dinero adicional para repartir."; return }
+            var freePayment = payment
+            freePayment.amount = available + options.free
+            let personal = payment.allocations.first { $0.destination == SurplusBucket.personal.destination }?.reserved ?? 0
+            let additions = BudgetEngine.splitSurplus(for: freePayment,base: [],ledger: store.ledger,existingPersonal: personal)
+            for line in additions {
+                if let index = draft.allocations.firstIndex(where: { $0.destination == line.destination }) {
+                    draft.allocations[index].reserved += line.reserved
+                } else { draft.allocations.append(line) }
+            }
+        } else {
+            guard let from, let index = draft.allocations.firstIndex(where: { $0.id == from }),
+                  let units = MoneyInput.parse(amount), units > 0 else {
+                store.message = "Elegí un destino y un monto mayor a cero."
+                return
+            }
+            var line = draft.allocations[index]
+            let paid = store.ledger.paid(for: draft,allocation: line)
+            if operation == .move || operation == .release {
+                guard line.reserved-units >= paid else { store.message = "El monto supera lo que podés liberar."; return }
+                if operation == .move {
+                    guard let to, to != from, let target = draft.allocations.firstIndex(where: { $0.id == to }) else {
+                        store.message = "Elegí el destino que recibe el dinero."
+                        return
+                    }
+                    draft.allocations[target].reserved += units
+                }
+                line.reserved -= units
+            } else {
+                guard var rule = store.ledger.rules.first(where: {
+                    ($0.id == line.ruleID || Destination(.rule,$0.id) == line.destination) && $0.mode == .fixed
+                }) else { store.message = "Elegí un gasto fijo para corregir el monto."; return }
+                let delta = operation == .charge ? units : -units
+                let required = line.requested+delta
+                guard required >= paid, required <= MoneyInput.maximum else {
+                    store.message = "El ajuste dejaría el gasto por debajo de lo pagado o fuera del rango."
+                    return
+                }
+                line.requested = required
+                line.reserved = max(paid,min(required,line.reserved+max(0,before)))
+                if let obligation = line.monthlyObligation { line.monthlyObligation = max(0,obligation+delta) }
+                if repeatChange {
+                    rule.value += delta
+                    guard (1...MoneyInput.maximum).contains(rule.value) else {
+                        store.message = "Revisá el monto de los pagos futuros."
+                        return
+                    }
+                    changedRule = rule
+                }
+            }
+            draft.allocations[index] = line
+        }
+        let after = store.ledger.freeBalance(of: draft)
+        guard after >= 0 else { store.message = "El ajuste supera el saldo del pago."; return }
+        var preview = store.ledger
+        guard let index = preview.movements.firstIndex(where: { $0.id == draft.id }) else { return }
+        preview.movements[index] = draft
+        do { try preview.validate() } catch { store.message = error.localizedDescription; return }
+        withAnimation(reduceMotion || store.profile.reduceMotion == true ? nil : .easeInOut(duration: 0.22)) {
+            candidate = Proposal(movement: draft,rule: changedRule,reason: note,before: before,after: after,original: payment)
+        }
+    }
+
+    private func apply(_ proposal: Proposal) {
+        guard payment == proposal.original else { candidate = nil; store.message = "El reparto cambió. Revisalo de nuevo."; return }
+        var updated = proposal.movement
+        updated.adjustments = (updated.adjustments ?? []) + [RepartitionChange(reason: proposal.reason,before: proposal.before,after: proposal.after)]
+        let previous = store.ledger
+        if store.change({ ledger in
+            if let index = ledger.movements.firstIndex(where: { $0.id == self.paymentID }) { ledger.movements[index] = updated }
+            if let rule = proposal.rule, let index = ledger.rules.firstIndex(where: { $0.id == rule.id }) { ledger.rules[index] = rule }
+        }) {
+            undo = Undo(previous: previous,saved: store.ledger)
+            candidate = nil
+            amount = ""
+            reason = ""
+        }
+    }
+
+    private enum AdjustmentOperation: String, CaseIterable, Identifiable {
+        case move = "Mover entre destinos", release = "Liberar reserva", discount = "Descuento", charge = "Cargo adicional", assign = "Repartir disponible"
+        var id: String { rawValue }
+    }
+    private struct Proposal {
+        let movement: Movement
+        let rule: BudgetRule?
+        let reason: String
+        let before: MinorUnits
+        let after: MinorUnits
+        let original: Movement
+    }
+    private struct Undo { let previous: Ledger; let saved: Ledger }
 }

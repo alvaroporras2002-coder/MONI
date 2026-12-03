@@ -7,6 +7,8 @@ struct EntryEditor: View {
     let kind: RecordKind
     let destination: Destination?
     let existing: Movement?
+    let sourcePayment: UUID?
+    let sourceAllocation: UUID?
     @State private var currency: Currency
     @State private var title: String
     @State private var amount: String
@@ -17,12 +19,16 @@ struct EntryEditor: View {
     @State private var expenseDestination: Destination?
     @State private var stage: EntryStage?
     @State private var saving = false
+    @State private var showDetails = false
 
     init(kind: RecordKind, currency: Currency, destination: Destination? = nil, defaultTitle: String = "",
-         defaultAmount: MinorUnits = 0, defaultCategory: BudgetCategory = .other, existing: Movement? = nil) {
+         defaultAmount: MinorUnits = 0, defaultCategory: BudgetCategory = .other, existing: Movement? = nil,
+         sourcePayment: UUID? = nil, sourceAllocation: UUID? = nil) {
         self.kind = kind
         self.destination = destination
         self.existing = existing
+        self.sourcePayment = existing?.sourcePayment ?? sourcePayment
+        self.sourceAllocation = existing?.sourceAllocation ?? sourceAllocation
         _currency = State(initialValue: existing?.currency ?? currency)
         _title = State(initialValue: existing?.title ?? defaultTitle)
         _amount = State(initialValue: existing.map { MoneyInput.string($0.amount) } ?? (defaultAmount > 0 ? MoneyInput.string(defaultAmount) : ""))
@@ -44,32 +50,36 @@ struct EntryEditor: View {
     var body: some View {
         Form {
             Section("Datos del movimiento") {
-                TextField(kind.isIncome ? "Origen (opcional)" : "Concepto", text: $title)
                 MoneyField(title: "Monto", value: $amount, currency: currency)
-                if destination == nil && existing == nil {
-                    Picker("Moneda", selection: $currency) {
-                        ForEach(Currency.allCases) { item in Text(item.rawValue).tag(item) }
-                    }
-                    .onChange(of: currency) { _, _ in expenseDestination = nil }
-                } else {
-                    LabeledContent("Moneda", value: currency.rawValue)
-                }
-                DatePicker("Fecha", selection: $date, in: ...Date.now, displayedComponents: .date)
                 if kind == .expense {
                     Picker("Categoría", selection: $category) {
                         ForEach(BudgetCategory.allCases) { item in Text(item.rawValue).tag(item) }
                     }
-                    if destination == nil && !ruleChoices.isEmpty {
-                        Picker("Vincular con un gasto fijo", selection: $expenseDestination) {
-                            Text("Sin vincular").tag(nil as Destination?)
-                            ForEach(ruleChoices) { item in Text(item.title).tag(Optional(item.destination)) }
+                }
+                DisclosureGroup("Más detalles", isExpanded: $showDetails) {
+                    TextField(kind.isIncome ? "Origen (opcional)" : "Concepto", text: $title)
+                    if destination == nil && existing == nil {
+                        Picker("Moneda", selection: $currency) {
+                            ForEach(Currency.allCases) { item in Text(item.rawValue).tag(item) }
+                        }
+                        .onChange(of: currency) { _, _ in expenseDestination = nil }
+                    } else {
+                        LabeledContent("Moneda", value: currency.rawValue)
+                    }
+                    DatePicker("Fecha", selection: $date, in: ...Date.now, displayedComponents: .date)
+                    if kind == .expense {
+                        if destination == nil && !ruleChoices.isEmpty {
+                            Picker("Vincular con un gasto fijo", selection: $expenseDestination) {
+                                Text("Sin vincular").tag(nil as Destination?)
+                                ForEach(ruleChoices) { item in Text(item.title).tag(Optional(item.destination)) }
+                            }
                         }
                     }
+                    TextField("Nota (opcional)", text: $note, axis: .vertical).lineLimit(1...3)
                 }
                 if kind == .debtPayment {
                     MoneyField(title: "Interés incluido", value: $interest, currency: currency)
                 }
-                TextField("Nota (opcional)", text: $note, axis: .vertical).lineLimit(1...3)
             }
             if kind == .debtPayment {
                 Section {
@@ -129,15 +139,27 @@ struct EntryEditor: View {
         var movement = Movement(title: label, kind: kind, amount: units, currency: currency, date: date,
                                 category: selectedCategory, destination: target, interest: interestValue,
                                 note: String(cleanText(note).prefix(500)))
+        movement.sourcePayment = sourcePayment
+        movement.sourceAllocation = sourceAllocation
         if let existing {
+            movement.adjustments = existing.adjustments
+            movement.coordinated = existing.coordinated
             movement.id = existing.id
             movement.allocations = existing.allocations
+        }
+        if movement.sourcePayment != nil {
+            guard let funding = store.ledger.funding(for: movement) else {
+                store.message = "El pago supera las reservas y el saldo libre de este compromiso."
+                return
+            }
+            movement.funding = funding
         }
         if kind == .extra && existing == nil {
             stage = EntryStage(movement: movement, chooseExtra: true)
         } else if kind.isIncome {
             if existing == nil {
-                movement.allocations = BudgetEngine.plan(amount: units, currency: currency, ledger: store.ledger).lines
+                movement.coordinated = true
+                movement.allocations = BudgetEngine.coordinatedPlan(for: movement, ledger: store.ledger).lines
             }
             if existing == nil && store.profile.allocationBehavior == .automatic && !movement.allocations.contains(where: { $0.shortfall > 0 }) {
                 _ = finish(movement)
@@ -290,6 +312,17 @@ struct PlanReview: View {
             if let draft, draft.unassigned >= 0 { AllocationBar(movement: draft) }
         }
         if let draft {
+            if draft.allocations.contains(where: { line in SurplusBucket.allCases.contains { $0.destination == line.destination } }), !editing {
+                DisclosureGroup("¿Por qué este reparto?") {
+                    Text("El sobrante se divide entre personales y ahorro de acuerdo con tu meta de Emergencias.")
+                    ForEach(SurplusPreset.allCases) { preset in
+                        Button(preset.rawValue) {
+                            allocations = BudgetEngine.splitSurplus(for: movement, base: draft.allocations, ledger: store.ledger, preset: preset)
+                            inputs = Dictionary(uniqueKeysWithValues: allocations.map { ($0.id, MoneyInput.string($0.reserved)) })
+                        }
+                    }
+                }
+            }
             if draft.unassigned < 0 {
                 StatusNote(title: "El reparto supera el monto registrado.", icon: "exclamationmark.triangle", warning: true)
             } else {
@@ -323,7 +356,7 @@ struct PlanReview: View {
                 Divider()
             }
             Button(editing ? "Terminar edición" : "Editar montos") {
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.18)) { editing.toggle() }
+                withAnimation((reduceMotion || store.profile.reduceMotion == true) ? nil : .easeInOut(duration: 0.18)) { editing.toggle() }
             }
             let choices = store.namedDestinations(currency: movement.currency).filter { choice in
                 !allocations.contains { $0.destination == choice.destination }
@@ -346,7 +379,7 @@ struct PlanReview: View {
         }
         PrimaryButton("Confirmar reparto", icon: "checkmark") {
             guard let draft, draft.unassigned >= 0, onCommit(draft) else { return }
-            withAnimation(reduceMotion || !store.profile.celebrations ? nil : .easeOut(duration: 0.24)) {
+            withAnimation(reduceMotion || store.profile.reduceMotion == true || !store.profile.celebrations ? nil : .easeOut(duration: 0.24)) {
                 confirmation = draft
             }
         }.disabled(draft == nil || (draft?.unassigned ?? -1) < 0)
@@ -380,7 +413,7 @@ struct PlanReview: View {
     private func recalculate() {
         var base = store.ledger
         base.movements.removeAll { $0.id == existingID }
-        let fresh = BudgetEngine.plan(amount: movement.amount, currency: movement.currency, ledger: base).lines
+        let fresh = BudgetEngine.coordinatedPlan(for: movement, ledger: base).lines
         allocations = fresh
         inputs = Dictionary(uniqueKeysWithValues: fresh.map { ($0.id, MoneyInput.string($0.reserved)) })
     }
