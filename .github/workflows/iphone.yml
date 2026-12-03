@@ -1,0 +1,101 @@
+name: Verificación iPhone
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+
+concurrency:
+  group: moni-iphone-${{ github.event.pull_request.head.repo.full_name || github.repository }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  checks: write
+
+jobs:
+  verify:
+    runs-on: macos-15-intel
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Pruebas del motor de reparto
+        id: core
+        continue-on-error: true
+        shell: bash
+        run: swift test --package-path MoniCore 2>&1 | tee "$RUNNER_TEMP/moni-core.log"
+      - name: Compilar para el simulador iOS
+        id: ios
+        continue-on-error: true
+        shell: bash
+        run: xcodebuild -project MONI.xcodeproj -scheme MONI -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/moni-build" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$RUNNER_TEMP/moni-ios.log"
+      - name: Abrir MONI en un iPhone simulado
+        id: launch
+        if: steps.ios.outcome == 'success'
+        continue-on-error: true
+        shell: bash
+        run: |
+          {
+            xcrun simctl list devices available -j > "$RUNNER_TEMP/moni-devices.json"
+            selection=$(python3 - "$RUNNER_TEMP/moni-devices.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          runtimes = json.loads(Path(sys.argv[1]).read_text())["devices"]
+          choices = [device for runtime, devices in sorted(runtimes.items(), reverse=True)
+                     if ".iOS-" in runtime for device in devices
+                     if device["name"].startswith("iPhone") and device["isAvailable"]]
+          if not choices:
+              sys.exit("error: No hay un simulador de iPhone disponible.")
+          device = next((item for item in choices if item["name"] == "iPhone 16 Pro"), choices[0])
+          print(device["udid"], device["state"])
+          PY
+            )
+            read -r device state <<< "$selection"
+            if [[ "$state" != Booted ]]; then xcrun simctl boot "$device"; fi
+            xcrun simctl bootstatus "$device" -b
+            xcrun simctl install "$device" "$RUNNER_TEMP/moni-build/Build/Products/Debug-iphonesimulator/MONI.app"
+            xcrun simctl launch "$device" com.alvaroporras.moni
+          } 2>&1 | tee "$RUNNER_TEMP/moni-launch.log"
+      - name: Publicar el resultado
+        if: always()
+        env:
+          CORE_OUTCOME: ${{ steps.core.outcome }}
+          IOS_OUTCOME: ${{ steps.ios.outcome }}
+          LAUNCH_OUTCOME: ${{ steps.launch.outcome }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          if [[ "$CORE_OUTCOME" == success && "$IOS_OUTCOME" == success && "$LAUNCH_OUTCOME" == success ]]; then
+            exit 0
+          fi
+          python3 - <<'PY' > "$RUNNER_TEMP/moni-check.json"
+          from pathlib import Path
+          import json
+          import os
+          import re
+
+          details = []
+          for name in ("core", "ios", "launch"):
+              log = Path(os.environ["RUNNER_TEMP"]) / ("moni-" + name + ".log")
+              if not log.exists():
+                  continue
+              messages = [line.replace(os.environ["GITHUB_WORKSPACE"] + "/", "") for line in log.read_text(errors="replace").splitlines()
+                          if re.search(r"error:|fatal:|failed:|\*\* BUILD FAILED", line, re.IGNORECASE)]
+              details.append(f"### {name}\n\n" + "\n".join("    " + line[:500] for line in list(dict.fromkeys(messages))[:28]))
+          json.dump({
+              "name": "MONI · Diagnóstico",
+              "head_sha": os.environ["GITHUB_SHA"],
+              "status": "completed",
+              "conclusion": "failure",
+              "output": {
+                  "title": "Errores de compilación o pruebas",
+                  "summary": "\n\n".join(details)[:20000] or "Consultá la ejecución de GitHub Actions."
+              }
+          }, __import__("sys").stdout)
+          PY
+          gh api "repos/$GITHUB_REPOSITORY/check-runs" --input "$RUNNER_TEMP/moni-check.json" --silent || true
+          exit 1
