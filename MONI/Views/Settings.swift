@@ -9,12 +9,32 @@ struct SettingsView: View {
     @State private var importing = false
     @State private var pendingRestore: Ledger?
     @State private var confirmRestore = false
+    @State private var confirmReset = false
     @State private var backup: ExportDocument?
 
     var body: some View {
         Form {
             Section("Tu perfil") {
                 TextField("Tu nombre", text: profile(\.name))
+                TextField("Edad (opcional)",text: Binding(
+                    get: { store.profile.age.map { String($0) } ?? "" },
+                    set: { value in
+                        if value.isEmpty { store.change { $0.profile.age=nil } }
+                        else if let age=Int(value), (1...120).contains(age) { store.change { $0.profile.age=age } }
+                    }
+                )).keyboardType(.numberPad)
+                Picker("Tolerancia al riesgo",selection: Binding(
+                    get: { store.profile.risk ?? "balanced" },
+                    set: { risk in store.change { $0.profile.risk=risk } }
+                )) {
+                    Text("Conservadora").tag("conservative")
+                    Text("Equilibrada").tag("balanced")
+                    Text("Crecimiento").tag("growth")
+                }
+                Toggle("Reducir ocio en ingresos bajos",isOn: Binding(
+                    get: { store.profile.lowerPersonalWeight == true },
+                    set: { value in store.change { $0.profile.lowerPersonalWeight=value } }
+                ))
                 Picker("Moneda principal", selection: profile(\.currency)) {
                     ForEach(Currency.allCases) { value in Text(value.rawValue).tag(value) }
                 }
@@ -28,6 +48,8 @@ struct SettingsView: View {
                 }
             }
             Section("Reparto") {
+                NavigationLink("Calendario de cobros") { PayScheduleEditor(schedule: store.profile.paySchedule ?? PaySchedule(),frequency: store.profile.frequency) }
+                NavigationLink("Conversión de moneda") { ForecastConversion(currency: store.profile.currency,rate: store.profile.exchangeRate ?? 51_000) }
                 NavigationLink("Gastos y prioridades") { BudgetRulesView() }
                 NavigationLink("Reglas del sobrante") { SurplusSettingsView(currency: store.profile.currency, options: store.ledger.surplusOptions(currency: store.profile.currency)) }
                 Picker("Modo de reparto", selection: profile(\.allocationBehavior)) {
@@ -71,6 +93,7 @@ struct SettingsView: View {
                 NavigationLink("Reportes y exportación") { ReportsView(initialCurrency: store.profile.currency) }
                 Button("Guardar respaldo local", systemImage: "square.and.arrow.up") { exportBackup() }
                 Button("Restaurar un respaldo", systemImage: "square.and.arrow.down") { importing = true }
+                Button("Empezar de cero",role: .destructive) { confirmReset=true }
                 Text("MONI guarda tus datos en este iPhone. Guardá el respaldo en un lugar privado si querés restaurarlo en otro equipo.")
                     .font(.footnote).foregroundStyle(Moni.muted)
             }
@@ -94,6 +117,14 @@ struct SettingsView: View {
             } catch {
                 store.message = "El archivo no se pudo leer como un respaldo de MONI."
             }
+        }
+        .confirmationDialog("¿Empezar de cero?",isPresented: $confirmReset,titleVisibility: .visible) {
+            Button("Borrar datos",role: .destructive) {
+                if store.change({ $0=Ledger() }) { dismiss() }
+            }
+            Button("Cancelar",role: .cancel) {}
+        } message: {
+            Text("Se eliminarán los registros y borradores de este iPhone. Podés guardar un respaldo antes.")
         }
         .confirmationDialog("¿Restaurar estos datos?", isPresented: $confirmRestore, titleVisibility: .visible) {
             Button("Restaurar respaldo", role: .destructive) {
@@ -140,7 +171,7 @@ struct BudgetRulesView: View {
                             }
                             Spacer(minLength: 8)
                             if rule.mode == .fixed { AmountText(value: rule.value, currency: rule.currency) }
-                            else { Text(MoneyInput.string(rule.value) + " %").monospacedDigit() }
+                            else if rule.mode != .unused { Text(MoneyInput.string(rule.value) + (rule.mode == .percentage ? " %" : "")).monospacedDigit() }
                         }.foregroundStyle(Moni.ink)
                     }.frame(minHeight: 44)
                 }
@@ -192,6 +223,8 @@ struct RuleEditor: View {
     @State private var day: Int
     @State private var related: Destination?
     @State private var monthly: Bool
+    @State private var prorate: Bool
+    @State private var emoji: String
 
     init(rule: BudgetRule?, defaultCurrency: Currency, fixedOnly: Bool = false, onSave: @escaping (BudgetRule) -> Bool) {
         self.rule = rule
@@ -205,6 +238,8 @@ struct RuleEditor: View {
         _day = State(initialValue: rule?.dueDay ?? 0)
         _related = State(initialValue: rule?.destination)
         _monthly = State(initialValue: rule?.monthly == true)
+        _prorate = State(initialValue: rule?.prorate == true)
+        _emoji = State(initialValue: rule?.emoji ?? "")
     }
 
     private var targets: [NamedDestination] {
@@ -215,6 +250,7 @@ struct RuleEditor: View {
         Form {
             Section("Destino") {
                 TextField("Nombre (por ejemplo, alquiler)", text: $title)
+                TextField("Emoji del sobre (opcional)",text: $emoji)
                 Picker("Categoría", selection: $category) {
                     ForEach(BudgetCategory.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -244,8 +280,9 @@ struct RuleEditor: View {
                 if mode == .fixed {
                     MoneyField(title: "Monto fijo", value: $value, currency: currency)
                     Toggle("Completar este monto una vez por mes", isOn: $monthly)
+                    if monthly { Toggle("Prorratear entre los cobros",isOn: $prorate) }
                 }
-                else { TextField("Porcentaje del sobrante", text: $value).keyboardType(.decimalPad) }
+                else if mode != .unused { TextField(mode == .weight ? "Peso relativo" : "Porcentaje del sobrante", text: $value).keyboardType(.decimalPad) }
             }
             PrimaryButton("Guardar destino", icon: "checkmark") { save() }.listRowBackground(Color.clear)
         }
@@ -258,17 +295,20 @@ struct RuleEditor: View {
 
     private func save() {
         let name = cleanText(title)
-        guard !name.isEmpty, let amount = MoneyInput.parse(value), amount > 0 else {
+        let amount = mode == .unused ? 0 : MoneyInput.parse(value) ?? 0
+        guard !name.isEmpty, mode == .unused || amount > 0 else {
             store.message = "Ingresá un nombre y un valor mayor a cero."
             return
         }
-        if mode == .percentage && amount > 10_000 {
+        if (mode == .percentage || mode == .weight) && amount > 10_000 {
             store.message = "Ingresá un porcentaje de hasta 100 %."
             return
         }
         var next = BudgetRule(title: String(name.prefix(120)), currency: currency, category: category, mode: mode, value: amount,
                               dueDay: day > 0 && related == nil ? day : nil, destination: related)
         next.monthly = mode == .fixed && monthly
+        next.prorate = mode == .fixed && monthly && prorate
+        next.emoji=String(cleanText(emoji).prefix(2))
         if let rule { next.id = rule.id }
         if onSave(next) { dismiss() }
     }
@@ -342,5 +382,90 @@ struct SurplusSettingsView: View {
         if store.change({ $0.profile.surplus = ($0.profile.surplus ?? [:]).merging([currency.rawValue:options]) { _, new in new } }) {
             dismiss()
         }
+    }
+}
+
+struct PayScheduleEditor: View {
+    @EnvironmentObject private var store: MoniStore
+    @Environment(\.dismiss) private var dismiss
+    @State var schedule: PaySchedule
+    @State var frequency: PayFrequency
+
+    var body: some View {
+        Form {
+            Picker("Frecuencia",selection: $frequency) {
+                ForEach(PayFrequency.allCases) { Text($0.rawValue).tag($0) }
+            }
+            Picker("Calendario quincenal",selection: $schedule.fortnight) {
+                ForEach(FortnightSchedule.allCases) { Text($0.rawValue).tag($0) }
+            }
+            DatePicker("Referencia semanal",selection: $schedule.weeklyAnchor,displayedComponents: .date)
+            DatePicker("Referencia quincenal",selection: $schedule.fortnightAnchor,displayedComponents: .date)
+            Toggle("Incluir las cuotas mensuales de deudas activas",isOn: Binding(
+                get: { store.profile.autoDebtQuotas == true },
+                set: { value in store.change { $0.profile.autoDebtQuotas=value } }
+            ))
+            Stepper("Día de cobro mensual: \(schedule.monthlyDay)",value: $schedule.monthlyDay,in: 1...31)
+            PrimaryButton("Guardar calendario") {
+                if store.change({ $0.profile.paySchedule=schedule; $0.profile.frequency=frequency }) { dismiss() }
+            }
+        }.navigationTitle("Calendario de cobros")
+    }
+}
+
+struct ForecastConversion: View {
+    @EnvironmentObject private var store: MoniStore
+    let currency: Currency
+    @State private var rateInput: String
+    @State private var amount = ""
+    @State private var equivalent: MinorUnits?
+    private var destination: Currency { currency == .crc ? .usd : .crc }
+
+    init(currency: Currency,rate: MinorUnits) {
+        self.currency=currency
+        _rateInput=State(initialValue: MoneyInput.string(rate))
+    }
+
+    var body: some View {
+        Form {
+            MoneyField(title: "Importe",value: $amount,currency: currency)
+            TextField("Colones por dólar",text: $rateInput).keyboardType(.decimalPad)
+            PrimaryButton("Calcular") { calculate() }
+            if let equivalent {
+                LabeledContent("Equivalente") { AmountText(value: equivalent,currency: destination) }
+                Button("Guardar como salario estimado") { save(equivalent) }
+            }
+        }.navigationTitle("Conversión de moneda")
+    }
+
+    private func calculate() {
+        equivalent=nil
+        guard let source=MoneyInput.parse(amount),let rate=MoneyInput.parse(rateInput),rate>0 else {
+            store.message="Revisá el importe y el tipo de cambio."
+            return
+        }
+        let factor=Decimal(rate)/100
+        let value=currency == .usd ? Decimal(source)*factor : Decimal(source)/factor
+        guard value<=Decimal(MoneyInput.maximum) else { store.message="El resultado excede el monto permitido."; return }
+        var copy=value
+        var rounded=Decimal()
+        NSDecimalRound(&rounded,&copy,0,.plain)
+        if store.change({ $0.profile.exchangeRate=rate }) { equivalent=NSDecimalNumber(decimal: rounded).int64Value }
+    }
+
+    private func save(_ value: MinorUnits) {
+        let frequency=store.profile.frequency == .flexible ? .biweekly : store.profile.frequency
+        let schedule=store.profile.paySchedule ?? PaySchedule()
+        guard let window=schedule.period(reference: .now,frequency: frequency) else { return }
+        let key=window.key(currency: destination,frequency: frequency)
+        var draft=store.ledger.forecasts?[key] ?? ForecastDraft()
+        guard draft.salary==0 else { store.message="Ya existe un salario en el borrador de esa moneda."; return }
+        draft.salary=value
+        if store.change({ ledger in
+            if ledger.profile.paySchedule == nil { ledger.profile.paySchedule=schedule }
+            var drafts=ledger.forecasts ?? [:]
+            drafts[key]=draft
+            ledger.forecasts=drafts
+        }) { store.message="Equivalente guardado en el borrador." }
     }
 }

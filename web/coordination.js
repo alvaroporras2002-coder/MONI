@@ -1,3 +1,4 @@
+import {monthlyMilestone} from './forecast.js';
 import {budget, remaining, sum} from './planning.js';
 
 export const surplusNames = {personal:'Gastos personales', emergency:'Emergencias', investment:'Inversión'};
@@ -64,8 +65,8 @@ export function fundedLine(entries, entry, line) {
   return Math.max(line.reserved,paidAgainst(entries,entry.id,line.id));
 }
 
-export function coordinatedBudget(entry, rules, entries) {
-  const history = entries.filter(item=>item.type==='income' && item.currency===entry.currency &&
+export function coordinatedBudget(entry, rules, entries, schedule) {
+  const history = entries.filter(item=>(item.type==='income'||item.type==='extra'&&item.coversPending) && item.currency===entry.currency &&
     item.date<=entry.date && item.id!==entry.id);
   const cycle = entry.date.slice(0,7);
   const applicable = rules.filter(rule=>rule.currency===entry.currency).map(rule=>{
@@ -75,10 +76,15 @@ export function coordinatedBudget(entry, rules, entries) {
     const same = rule.monthly ? past.filter(({line})=>line.cycle===cycle) : [];
     const earlier = past.filter(({line})=>!rule.monthly || line.cycle!==cycle);
     const last = earlier[0];
-    const carried = last ? Math.max(0,last.line.requested-fundedLine(entries,last.payment,last.line)) : 0;
+    const previousCycle=last?.line.cycle;
+    const historicalMonthly=rule.prorate && previousCycle && last.line.obligation!=null;
+    const carried = historicalMonthly ? Math.max(0,last.line.obligation-sum(earlier.filter(({line})=>line.cycle===previousCycle)
+      .map(({line,payment})=>fundedLine(entries,payment,line)))) : last ? Math.max(0,last.line.requested-fundedLine(entries,last.payment,last.line)) : 0;
     const requested = same.length ? same[0].line.obligation : Math.min(maxMoney,rule.value+carried);
     const funded = sum(same.map(({line,payment})=>fundedLine(entries,payment,line)));
-    return {...rule,value:Math.max(0,requested-funded),carried,cycle:rule.monthly?cycle:undefined,obligation:rule.monthly?requested:undefined};
+    const point=rule.monthly && rule.prorate ? monthlyMilestone(entry,schedule) : null;
+    const due=point ? Math.round(requested*point.elapsed/point.count) : requested;
+    return {...rule,value:Math.max(0,due-funded),carried,cycle:rule.monthly?cycle:undefined,obligation:rule.monthly?requested:undefined};
   });
   const indexed = new Map(applicable.map(rule=>[rule.id,rule]));
   return budget(entry.amount,entry.currency,applicable).map(line=>{

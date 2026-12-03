@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 import MoniCore
 
 struct WelcomeView: View {
@@ -147,6 +148,9 @@ struct HomeView: View {
                 HStack(spacing: 11) { extraButton; expenseButton }
                 VStack(alignment: .leading, spacing: 11) { extraButton; expenseButton }
             }
+            NavigationLink("Planear próximos cobros") {
+                ForecastView(currency: selected).toolbar(.visible,for: .navigationBar)
+            }.buttonStyle(.bordered)
             NavigationLink("Sobrante y ahorro") { SurplusOverview(currency: selected).toolbar(.visible, for: .navigationBar) }
                 .buttonStyle(.bordered)
             NavigationLink("Próximos vencimientos") { DueOverview(currency: selected).toolbar(.visible, for: .navigationBar) }
@@ -599,4 +603,109 @@ struct RepartitionEditor: View {
         let original: Movement
     }
     private struct Undo { let previous: Ledger; let saved: Ledger }
+}
+
+struct ForecastView: View {
+    @EnvironmentObject private var store: MoniStore
+    let currency: Currency
+    @State private var reference = Date.now
+    @State private var salary = ""
+    @State private var extra = ""
+    @State private var marked: Set<UUID> = []
+    @State private var showingEntry = false
+
+    private var schedule: PaySchedule { store.profile.paySchedule ?? PaySchedule() }
+    private var frequency: PayFrequency { store.profile.frequency == .flexible ? .biweekly : store.profile.frequency }
+    private var period: PayWindow? { schedule.period(reference: reference,frequency: frequency) }
+    private var key: String { period?.key(currency: currency,frequency: frequency) ?? "" }
+    private var saved: ForecastDraft { store.ledger.forecasts?[key] ?? ForecastDraft() }
+
+    var body: some View {
+        Page {
+            if let period {
+                Panel {
+                    HStack {
+                        Button("Anterior") { reference=period.previous }
+                        Spacer()
+                        Button("Actual") { reference = .now }
+                        Spacer()
+                        Button("Siguiente") { reference=period.next }
+                    }
+                    DatePicker("Ir a una fecha",selection: $reference,displayedComponents: .date)
+                    Text(period.start.formatted(date: .abbreviated,time: .omitted)+" – "+period.end.formatted(date: .abbreviated,time: .omitted))
+                        .font(.headline)
+                    NavigationLink("Configurar calendario") { PayScheduleEditor(schedule: schedule,frequency: frequency) }
+                }
+                Panel {
+                    MoneyField(title: "Salario estimado",value: $salary,currency: currency)
+                    MoneyField(title: "Extra conectado al borrador",value: $extra,currency: currency)
+                    if saved.extra>0 { Button("Quitar extra") { extra="0"; save() } }
+                    PrimaryButton("Guardar y calcular") { save() }
+                }
+                if saved.amount>0 { summary(period) }
+                if store.ledger.movements.contains(where: { $0.forecastKey==key }) {
+                    Text("Este borrador ya se confirmó como cobro.")
+                } else if saved.amount>0 && period.start<=Date.now {
+                    PrimaryButton("Confirmar cobro con el borrador") { showingEntry=true }
+                }
+            }
+        }
+        .navigationTitle("Calendario de cobros")
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear(perform: reload)
+        .onChange(of: key) { _,_ in reload() }
+        .sheet(isPresented: $showingEntry) {
+            if let period {
+                NavigationStack {
+                    EntryEditor(kind: .income,currency: currency,defaultTitle: "Cobro del período",defaultAmount: saved.amount,
+                                forecastKey: key,defaultDate: period.start)
+                }
+            }
+        }
+    }
+
+    private func summary(_ period: PayWindow) -> some View {
+        var payment=Movement(title: "Proyección",kind: .income,amount: saved.amount,currency: currency,date: period.start)
+        payment.payFrequency=frequency
+        let forecast=BudgetEngine.coordinatedPlan(for: payment,ledger: store.ledger)
+        return Panel(tint: Moni.elevated) {
+            Text("Reparto estimado").font(.headline)
+            if forecast.shortfall>0 { StatusNote(title: "Falta dinero para cubrir los compromisos.",warning: true) }
+            ForEach(forecast.lines.indices,id: \.self) { index in
+                let allocation=forecast.lines[index]
+                let marker=allocation.ruleID ?? allocation.destination.id
+                Toggle(isOn: Binding(get: { marked.contains(marker) },set: { value in
+                    if value { marked.insert(marker) } else { marked.remove(marker) }
+                    let markers=Array(marked)
+                    store.change { $0.forecasts?[key]?.marked=markers }
+                })) {
+                    AllocationRow(item: allocation,currency: currency)
+                }
+                .contextMenu {
+                    if !store.profile.hideAmounts {
+                        Button("Copiar monto") { UIPasteboard.general.string=MoneyInput.string(allocation.reserved) }
+                    }
+                }
+            }
+            LabeledContent("Disponible sin asignar") { AmountText(value: forecast.remaining,currency: currency) }
+        }
+    }
+
+    private func reload() {
+        salary=MoneyInput.string(saved.salary)
+        extra=MoneyInput.string(saved.extra)
+        marked=Set(saved.marked)
+    }
+
+    private func save() {
+        guard !key.isEmpty,let salary=MoneyInput.parse(salary),let extra=MoneyInput.parse(extra),
+              salary+extra<=MoneyInput.maximum else { store.message="Revisá los montos estimados."; return }
+        let draft=ForecastDraft(salary: salary,extra: extra,marked: Array(marked))
+        store.change { ledger in
+            if ledger.profile.paySchedule == nil { ledger.profile.paySchedule=schedule }
+            var drafts=ledger.forecasts ?? [:]
+            drafts[key]=draft
+            ledger.forecasts=drafts
+        }
+    }
 }

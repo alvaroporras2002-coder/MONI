@@ -155,3 +155,44 @@ test('una factura usa reservas de dos pagos y sigue siendo un solo gasto', async
   assert.equal(reportTotals([first,second,receipt]).spending,100000);
   assert.equal(sourcesForPayment({...receipt,amount:100001},[first,second]),null);
 });
+
+test('el calendario distingue fin de mes, cada 14 y cada 15 días',async()=>{
+  const {getPayPeriod,normalizeSchedule}=await import('../web/calendar.js');
+  const cfg=normalizeSchedule({fortnightAnchor:'2028-02-01'});
+  assert.equal(getPayPeriod('biweekly',cfg,'2028-02-29').start,'2028-02-29');
+  assert.equal(getPayPeriod('biweekly',{...cfg,fortnightMode:'every14'},'2028-02-16').start,'2028-02-15');
+  assert.equal(getPayPeriod('biweekly',{...cfg,fortnightMode:'every15'},'2028-02-16').start,'2028-02-16');
+});
+
+test('cinco cobros completan el fijo sin duplicarlo y conservan los centavos',async()=>{
+  const {coordinatedBudget}=await import('../web/coordination.js');
+  const rent={...rule('alquiler',100003),monthly:true,prorate:true};
+  const entries=[];
+  const schedule={weeklyAnchor:'2026-10-01'};
+  for(const day of ['01','08','15','22','29']){
+    const item={id:day,type:'income',currency:'CRC',frequency:'weekly',date:'2026-10-'+day,amount:50000};
+    item.lines=coordinatedBudget(item,[rent],entries,schedule);
+    entries.push(item);
+  }
+  assert.deepEqual(entries.map(item=>item.lines[0].reserved),[20001,20000,20001,20000,20001]);
+  const additional={id:'second',type:'income',currency:'CRC',frequency:'weekly',date:'2026-10-29',amount:25000};
+  assert.equal(coordinatedBudget(additional,[rent],entries,schedule)[0].reserved,0);
+});
+
+test('pesos, prioridades explícitas y rubros en desuso comparten el reparto',()=>{
+  const rules=[rule('fijo',100),rule('porcentaje',5000,'percent'),rule('ocio',2000,'weight'),rule('comida',3000,'weight'),rule('desuso',100,'unused')];
+  const lines=budget(1101,'CRC',rules);
+  assert.deepEqual(lines.map(x=>x.reserved),[100,500,200,301]);
+  assert.equal(remaining(1101,lines),0);
+});
+
+test('portafolio de deudas, conversión y estrategia de extra mantienen montos',async()=>{
+  const {debtPortfolio,convertCents,supplementalPlan}=await import('../web/forecast.js');
+  const debts=[{name:'Capital pequeño',remaining:10000,minimum:5000,rate:0},{name:'Tasa alta',remaining:20000,minimum:5000,rate:1200}];
+  assert.equal(debtPortfolio(debts,10000,'avalanche').order[0],'Tasa alta');
+  assert.equal(debtPortfolio(debts,10000,'snowball').order[0],'Capital pequeño');
+  assert.equal(convertCents(100,'USD',51050),51050);
+  assert.equal(convertCents(51050,'CRC',51050),100);
+  const result=supplementalPlan(40000,'smart',debts[1],[{requested:10000}]);
+  assert.equal(result.covered[0].reserved+result.debtAmount+result.personal+result.saving,40000);
+});

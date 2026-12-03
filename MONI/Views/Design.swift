@@ -246,7 +246,9 @@ struct AllocationRow: View {
 
     private var descriptor: some View {
         HStack(alignment: .top, spacing: 10) {
-            IconTile(icon: item.category.icon, color: Moni.category(item.category))
+            if let emoji=item.emoji,!emoji.isEmpty {
+                Text(emoji).font(.title3).frame(width: 34,height: 34).accessibilityHidden(true)
+            } else { IconTile(icon: item.category.icon, color: Moni.category(item.category)) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title).font(.subheadline.weight(.semibold))
                 if item.shortfall > 0 {

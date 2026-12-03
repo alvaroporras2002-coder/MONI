@@ -1,3 +1,5 @@
+import {getPayPeriod,isDateKey,normalizeSchedule} from './calendar.js';
+import {convertCents,debtPortfolio,supplementalPlan} from './forecast.js';
 import { budget, distributeExtra, estimateDebt, parseAmount, remaining, sum } from './planning.js';
 import { availableReservation, coordinatedBudget, fundedLine, paidAgainst, paidIndex, shiftReservation, sourcesForPayment, splitSurplus, surplusDefaults, surplusNames, surplusPresets, surplusTotals } from './coordination.js';
 import { animateMoni } from './motion.js';
@@ -72,7 +74,7 @@ const select = (name, options, value) => `<select name="${name}">${options.map((
 )).join('')}</select>`;
 const field = (label, name, options = '') => `<label><span>${esc(label)}</span><input name="${name}" ${options}></label>`;
 const defaults = () => ({ version:1, currency:'CRC', theme:'system', frequency:'biweekly', rules:[], entries:[], goals:[], debts:[],
-  onboarded:false, name:'', objective:objectives[0], nextPay:'', reminders:false, hideAmounts:false, celebrations:true, haptics:true, allocationMode:'review', surplus:{}, reduceMotion:false });
+  onboarded:false, name:'', objective:objectives[0], nextPay:'', reminders:false, hideAmounts:false, celebrations:true, haptics:true, allocationMode:'review', surplus:{}, reduceMotion:false, forecasts:{}, schedule:normalizeSchedule(), exchangeRate:51000, fontSize:100, age:null, risk:'balanced', lowIncome:false, debtQuotas:false });
 const labelIcons = {Vivienda:'inicio',Servicios:'bolt',Comida:'food',Transporte:'bus',Deuda:'deudas',Ahorro:'metas',Inversión:'chart'};
 const tile = (symbol,tint='') => `<span class="symbol ${tint}">${icon(icons[symbol] ?? icons.wallet)}</span>`;
 const brand = () => '<div class="brand"><img class="logo-light" src="./web/logo-claro.svg" alt="MONI"><img class="logo-dark" src="./web/logo-oscuro.svg" alt="MONI"></div>';
@@ -94,7 +96,7 @@ try {
   storedProfile = localStorage.getItem(KEY);
   const parsed = storedProfile ? JSON.parse(storedProfile) : defaults();
   if (!validProfile(parsed)) throw new Error('Formato inválido');
-  state = { ...defaults(), ...parsed, onboarded: parsed.onboarded ?? ['rules','entries','goals','debts'].some(key => parsed[key].length > 0) };
+  state = { ...defaults(), ...parsed, schedule:parsed.schedule??normalizeSchedule(), onboarded: parsed.onboarded ?? ['rules','entries','goals','debts'].some(key => parsed[key].length > 0) };
 } catch {
   state = defaults();
   unavailable = true;
@@ -144,6 +146,16 @@ function validProfile(data) {
       !optional(data.allocationMode,value=>['review','automatic'].includes(value)) ||
       !['onboarded','reminders','hideAmounts','celebrations','haptics'].every(key=>optional(data[key],boolean))) return false;
 
+  if (!optional(data.age,value=>Number.isInteger(value)&&value>0&&value<=120) ||
+      !optional(data.risk,value=>['conservative','balanced','growth'].includes(value)) || !optional(data.lowIncome,boolean) || !optional(data.debtQuotas,boolean) ||
+      !optional(data.exchangeRate,value=>amount(value) && value>0) ||
+      !optional(data.fontSize,value=>[90,100,115,130].includes(value)) ||
+      !optional(data.schedule,value=>value && isDateKey(value.weeklyAnchor) && isDateKey(value.fortnightAnchor) &&
+        day(value.monthlyDay) && ['semimonthly','every14','every15'].includes(value.fortnightMode)) ||
+      !optional(data.forecasts,value=>value && typeof value==='object' && !Array.isArray(value) &&
+        Object.entries(value).every(([key,draft])=>/^(CRC|USD):(weekly|biweekly|monthly):/.test(key) &&
+          isDateKey(key.split(':')[2]) && draft && amount(draft.salary) && amount(draft.extra) &&
+          amount(draft.salary+draft.extra) && Array.isArray(draft.checked) && draft.checked.every(string)))) return false;
   const settingsValid = options => options && surplusPresets.some(([key])=>key===options.preset) &&
     amount(options.personal) && options.personal<=10000 && amount(options.cap) && amount(options.free) &&
     amount(options.emergencyTarget) && boolean(options.pauseInvestment);
@@ -151,17 +163,17 @@ function validProfile(data) {
     Object.entries(settings).every(([key,options])=>named(key,currencyOptions)&&settingsValid(options)))) return false;
   const bucket = value => optional(value,value=>Object.prototype.hasOwnProperty.call(surplusNames,value));
 
-  const rulesValid = data.rules.every(item => itemValid(item) && category(item.category) && optional(item.dueDay,day) && optional(item.monthly,boolean) &&
+  const rulesValid = data.rules.every(item => itemValid(item) && category(item.category) && optional(item.dueDay,day) && optional(item.monthly,boolean) && optional(item.prorate,boolean) && optional(item.emoji,string) &&
     targetType(item.targetType) && optional(item.targetID,string) &&
-    ['fixed','percent'].includes(item.mode) && amount(item.value) && (item.mode === 'fixed' || item.value <= 10000));
+    ['fixed','percent','weight','unused'].includes(item.mode) && amount(item.value) && (item.mode === 'fixed' || item.value <= 10000));
   const percentValid = currencyOptions.every(([currency]) =>
     sum(data.rules.filter(item => item.currency === currency && item.mode === 'percent').map(item => item.value)) <= 10000);
   const targetsValid = data.goals.every(item => itemValid(item) && amount(item.amount) && item.amount > 0 &&
     optionalDate(item.deadline) && optional(item.paused,boolean)) &&
     data.debts.every(item => itemValid(item) && amount(item.amount) && item.amount > 0 &&
-      optional(item.minimum,amount) && optional(item.rate,value=>amount(value) && value<=100000) && optional(item.dueDay,day));
+      optional(item.paused,boolean) && optional(item.minimum,amount) && optional(item.rate,value=>amount(value) && value<=100000) && optional(item.dueDay,day));
   const lineValid = line => line && string(line.label) && string(line.id) && category(line.category) &&
-    bucket(line.bucket) && optional(line.cycle,value=>typeof value==='string' && /^\d{4}-\d{2}$/.test(value)) &&
+    bucket(line.bucket) && optional(line.emoji,string) && optional(line.cycle,value=>typeof value==='string' && /^\d{4}-\d{2}$/.test(value)) &&
     optional(line.carried,amount) && optional(line.obligation,amount) && amount(line.reserved) && amount(line.requested) && optional(line.limit,amount) &&
     targetType(line.targetType) && optional(line.targetID,string);
   const entriesValid = data.entries.every(item => itemValid(item) && amount(item.amount) && item.amount > 0 &&
@@ -169,7 +181,7 @@ function validProfile(data) {
     optional(item.frequency,frequency) && optional(item.interest,value=>amount(value) && value<=item.amount) &&
     bucket(item.bucket) && optional(item.changes,changes=>Array.isArray(changes) && changes.length<=500 &&
       changes.every(change=>change && date(change.date) && string(change.reason) && amount(change.before) && amount(change.after))) &&
-    optional(item.coordinated,boolean) &&
+    optional(item.coordinated,boolean) && optional(item.coversPending,boolean) && optional(item.pendingSource,string) && optional(item.planKey,string) &&
     optional(item.funding,parts=>Array.isArray(parts)&&parts.length<=300&&parts.every(part=>part&&string(part.entryID)&&string(part.lineID)&&amount(part.amount)&&part.amount>0)&&
       (parts.length===0||['expense','debt'].includes(item.type)&&sum(parts.map(part=>part.amount))===item.amount)) &&
     optional(item.target,string) && optional(item.sourceEntry,string) && optional(item.ruleID,string) &&
@@ -244,6 +256,7 @@ const route = () => {
 function render() {
   document.documentElement.dataset.theme = state.theme;
   document.documentElement.dataset.celebrations = state.celebrations;
+  document.documentElement.style.fontSize=(state.fontSize??100)+'%';
   document.documentElement.dataset.motion = state.reduceMotion ? 'reduced' : 'full';
   const current = route();
   const inside = state.onboarded && current !== 'informacion';
@@ -337,8 +350,8 @@ function accessForm() {
 function homeTitle() {
   return titles[state.frequency] ?? titles.biweekly;
 }
-function latestIncome(currency = state.currency) {
-  return [...state.entries].reverse().filter(item => item.type === 'income' && item.currency === currency)
+function latestIncome(currency = state.currency, until = today()) {
+  return [...state.entries].reverse().filter(item => item.type === 'income' && item.currency === currency && item.date<=until)
     .sort((a,b) => b.date.localeCompare(a.date))[0];
 }
 function paidFor(entryID,lineID) {
@@ -353,7 +366,7 @@ function allocationList(lines, currency, source = null) {
       line.mode === 'percent' || state.rules.find(rule => rule.id === line.id)?.mode === 'percent' ? 'Porcentaje · cubierto' : 'Fijo · cubierto';
     const label = paid >= Math.max(line.requested,line.reserved) && paid > 0 ? 'Pagado' :
       missed ? 'Faltan ' + shown(missed,currency) : paid > 0 ? 'Pago parcial' : line.reserved ? covered : 'Sin reserva';
-    const details = `${tile(labelIcons[line.category],missed ? 'amber' : '')}<div class="row-copy"><strong>${esc(line.label)}</strong>
+    const details = `${line.emoji?`<span class="symbol" aria-hidden="true">${esc(line.emoji)}</span>`:tile(labelIcons[line.category],missed ? 'amber' : '')}<div class="row-copy"><strong>${esc(line.label)}</strong>
       <small class="${missed && label !== 'Pagado' ? 'warn' : ''}">${label}${line.carried ? ' · Incluye pendiente' : ''}</small></div><strong>${moneySpan(line.reserved,currency)}</strong>`;
     return source ? `<button class="allocation-row" type="button" data-action="expense-detail" data-id="${esc(source.id)}" data-rule="${esc(line.id)}">${details}</button>` :
       `<div class="allocation-row">${details}</div>`;
@@ -384,6 +397,7 @@ function home() {
   return `<div class="stack home-screen">
     <div class="title-row"><h1>${esc(homeTitle())}</h1>${settingIcon()}</div>
     ${view}${allocation}
+    ${action('Planear próximos cobros','forecast','alt')}
     ${pending ? rowButton('Próximo paso',pending.label+' · Faltan '+shown(pending.requested-fundedLine(state.entries,latest,pending),currency),'bolt','expense-detail',latest.id,'amber',pending.id) : ''}
     <div class="actions">${action('Sobrante y ahorro','surplus-view','alt')}${action('Vencimientos','due-view','alt')}</div>
     ${latest ? action('Registrar pago','income') : ''}
@@ -488,14 +502,15 @@ function debts() {
   const items = targets('debt').filter(item => item.currency === state.currency);
   const total = sum(items.map(item => item.remaining));
   const minimum = sum(items.filter(item => item.remaining>0).map(item => item.minimum ?? 0));
-  const active = items.find(item => item.remaining>0);
-  const badge = item => item.remaining === 0 ? 'Cubierta' : item.dueDay ? 'Próximo pago · día '+item.dueDay : 'Saldo pendiente';
+  const active = items.find(item => item.remaining>0 && !item.paused);
+  const badge = item => item.remaining === 0 ? 'Cubierta' : item.paused ? 'En pausa' : item.dueDay ? 'Próximo pago · día '+item.dueDay : 'Saldo pendiente';
   return heading('Tus deudas') + `<div class="stack">
     ${cash('Saldo registrado',total,state.currency,minimum ? 'Cuota mínima mensual · '+shown(minimum,state.currency) : '')}
     ${items.map(item => rowButton(item.name,`${badge(item)} · ${shown(item.remaining,item.currency)}`,'deudas','target-debt',item.id)).join('')}
     ${active ? action('Simular aportes','simulate-debt','',`data-id="${esc(active.id)}"`) + action('Registrar abono','transfer-debt','alt',`data-id="${esc(active.id)}"`) : ''}
     ${active && active.rate == null ? alertBox('Agregá la tasa para estimar intereses.') : ''}
     ${action('Agregar deuda','new-debt',active ? 'alt' : '')}
+    ${action('Comparar avalancha y bola de nieve','portfolio','alt')}
     ${currencySwitch()}
   </div>`;
 }
@@ -574,22 +589,25 @@ function guide(region) {
 function investmentSimulation() {
   const currency=state.currency;
   openForm('Simulá aportes', `
-    ${field('Aporte mensual','deposit','inputmode="decimal" required')}
+    ${field('Capital inicial','initial','inputmode="decimal" value="0" required')}
+    ${field('Aporte mensual','deposit','inputmode="decimal" value="0" required')}
+    <label><span>Escenario de referencia</span>${select('projection',[['custom','Ingresar mi tasa'],['conservative','Ejemplo conservador'],['balanced','Ejemplo equilibrado'],['growth','Ejemplo de crecimiento']],'custom')}</label>
     ${field('Plazo (meses)','months','type="number" min="1" max="600" value="24" required')}
     ${field('Rendimiento anual estimado (%)','rate','inputmode="decimal" value="0" required')}
     <p class="muted">La proyección utiliza una tasa constante y aportes al final de cada mes.</p>
     <div id="investment-result" class="stack" aria-live="polite"></div>
   `,'Comparar supuestos',data=>{
     const deposit=parseAmount(data.get('deposit'));
-    const rate=parseAmount(data.get('rate'));
+    const initial=parseAmount(data.get('initial'));
+    const rate={conservative:500,balanced:800,growth:1100}[data.get('projection')]??parseAmount(data.get('rate'));
     const months=Number(data.get('months'));
-    if (!deposit || rate === null || rate > 10000 || !Number.isInteger(months) || months < 1 || months > 600) {
+    if (deposit===null || initial===null || !(deposit||initial) || rate === null || rate > 10000 || !Number.isInteger(months) || months < 1 || months > 600) {
       return dialogueError('Revisá el monto, el plazo y el rendimiento anual.');
     }
     const monthlyRate=rate/120000;
-    const future=monthlyRate ? deposit*Math.expm1(months*Math.log1p(monthlyRate))/monthlyRate : deposit*months;
+    const future=monthlyRate ? initial*(1+monthlyRate)**months+deposit*Math.expm1(months*Math.log1p(monthlyRate))/monthlyRate : initial+deposit*months;
     if (!Number.isSafeInteger(Math.round(future))) return dialogueError('El escenario supera el rango de la simulación.');
-    $('#investment-result').innerHTML=listInfo('Aportes acumulados',shown(deposit*months,currency),'wallet')+
+    $('#investment-result').innerHTML=listInfo('Aportes acumulados',shown(initial+deposit*months,currency),'wallet')+
       listInfo('Proyección con rendimiento',shown(Math.round(future),currency),'chart');
   });
 }
@@ -634,6 +652,8 @@ function helpRows() {
 function settings() {
   return subHeading('Configuración','inicio')+`<div class="stack settings-list">
     ${rowButton('Monedas',state.currency+' · frecuencia y perfil','wallet','preferences')}
+    ${rowButton('Conversión de moneda','Tipo de cambio editable','wallet','conversion')}
+    ${rowButton('Calendario de cobros','Semanal, quincenal o mensual','clock','schedule')}
     ${rowButton('Prioridades','Orden y porcentajes','settings','rules')}
     ${rowButton('Recordatorios',state.reminders ? 'Cobros y vencimientos' : 'Desactivados','bell','reminders')}
     ${listLink('Apariencia',themes.find(([key])=>key===state.theme)?.[1] || 'Según el sistema','moon','#apariencia')}
@@ -657,7 +677,7 @@ function priorities() {
   openForm('Gastos y prioridades',`
     <p class="muted">Primero se reservan los montos fijos. Los porcentajes se aplican al remanente.</p>
     ${currencySwitch()}
-    ${rules.map((rule,index)=>`<div class="line"><div><strong>${esc(rule.name)}</strong><small>${rule.mode==='fixed' ? shown(rule.value,rule.currency)+' por pago' : formNumber(rule.value)+' % del remanente'}</small></div><div class="rule-actions">
+    ${rules.map((rule,index)=>`<div class="line"><div><strong>${esc(rule.name)}</strong><small>${rule.mode==='fixed' ? shown(rule.value,rule.currency)+(rule.monthly?' por mes':' por pago') : rule.mode==='weight'?'Peso '+formNumber(rule.value):rule.mode==='unused'?'En desuso':formNumber(rule.value)+' % del remanente'}</small></div><div class="rule-actions">
       ${action('↑','up','subtle compact',`data-id="${esc(rule.id)}" aria-label="Subir prioridad de ${esc(rule.name)}" ${index===0 ? 'disabled' : ''}`)}
       ${action('↓','down','subtle compact',`data-id="${esc(rule.id)}" aria-label="Bajar prioridad de ${esc(rule.name)}" ${index===rules.length-1 ? 'disabled' : ''}`)}
       ${action('Editar','rule','subtle compact',`data-id="${esc(rule.id)}"`)}
@@ -717,7 +737,7 @@ function entryForm(type, prefill = {}, existing = null) {
     if (existing) return review(entry,entry.lines,existing);
     if (type === 'income') {
       entry.coordinated=true;
-      const base=coordinatedBudget(entry,activeRules(entry.currency),state.entries);
+      const base=coordinatedBudget(entry,rulesForPayment(entry),state.entries,state.schedule);
       const lines=splitSurplus(entry,base,state.entries,surplusOptions(entry.currency));
       if (state.allocationMode === 'automatic' && !lines.some(line=>line.requested>line.reserved)) return saveEntry({...entry,lines},null);
       return review(entry,lines,null);
@@ -726,10 +746,25 @@ function entryForm(type, prefill = {}, existing = null) {
   });
   if (quick) playMotion('quick');
 }
+function rulesForPayment(entry) {
+  const rules=activeRules(entry.currency);
+  if (state.debtQuotas) {
+    for (const debt of targets('debt').filter(item=>item.currency===entry.currency && !item.paused && item.minimum>0 && item.remaining>0)) {
+      if (state.rules.some(rule=>rule.targetType==='debt'&&rule.targetID===debt.id)) continue;
+      rules.push({id:'moni-monthly-debt:'+debt.id,name:debt.name,currency:entry.currency,category:'Deuda',
+        mode:'fixed',value:debt.minimum,targetType:'debt',targetID:debt.id,monthly:true,prorate:true});
+    }
+  }
+  const threshold=entry.currency==='USD'?80000:40000000;
+  const parts=entry.frequency==='weekly'?4:entry.frequency==='monthly'?1:2;
+  if (!state.lowIncome || entry.amount>=threshold/parts) return rules;
+  return rules.map(rule=>rule.mode==='weight' && rule.category==='Personal'?
+    {...rule,value:Math.max(1,Math.round(rule.value*.3))}:rule);
+}
 function activeRules(currency) {
   const open = new Set([...targets('goal'),...targets('debt')]
     .filter(item=>item.currency===currency && !item.paused && item.remaining>0).map(item=>item.id));
-  return state.rules.filter(rule=>rule.currency===currency && (!rule.targetType || open.has(rule.targetID)));
+  return state.rules.filter(rule=>rule.mode!=='unused' && rule.currency===currency && (!rule.targetType || open.has(rule.targetID)));
 }
 function targetCandidates(currency) {
   const first = type => {
@@ -741,10 +776,28 @@ function targetCandidates(currency) {
 }
 function extraPicker(entry, strategy = 'split', debtShare = 6250) {
   const {goal,debt}=targetCandidates(entry.currency);
+  const fromBudget=[['smart','Inteligente · cubrir faltantes primero'],['wealth','Patrimonio · 70/30'],['paydown','Priorizar deuda · 75/25']];
+  const latest=latestIncome(entry.currency,entry.date);
+  const prior=latest?state.entries.filter(item=>item.pendingSource===latest.id).flatMap(item=>item.lines??[]):[];
+  const pending=latest?(latest.lines??[]).map(line=>({...line,requested:Math.max(0,line.requested-fundedLine(state.entries,latest,line)-
+    sum(prior.filter(item=>item.id===line.id).map(item=>item.reserved)))})).filter(line=>line.requested>0):[];
+  const planFor=(key,share)=>{
+    if (!fromBudget.some(([option])=>option===key)) return distributeExtra(entry.amount,key,debt,goal,share);
+    const plan=supplementalPlan(entry.amount,key,debt,pending);
+    const used=new Set(plan.covered.map(line=>line.id));
+    const targetID='moni-extra-debt';
+    const lines=plan.debtAmount&&!used.has(targetID)?[...plan.covered,{id:targetID,label:debt.name,
+      category:'Deuda',targetType:'debt',targetID:debt.id,requested:0,reserved:plan.debtAmount}]:plan.covered;
+    const saving=splitSurplus({...entry,amount:plan.saving},[],state.entries,
+      {...surplusOptions(entry.currency),free:0,personal:0});
+    const personal=saving.find(line=>line.bucket==='personal')??{id:'moni-surplus-personal',label:'Gastos personales',category:'Personal',bucket:'personal',requested:0};
+    return [...lines,...saving.filter(line=>line.bucket!=='personal'),{...personal,reserved:plan.personal}].filter(line=>line.reserved>0);
+  };
   openForm('Tu ingreso extra', `
     ${cash('Monto para repartir',entry.amount,entry.currency)}
-    ${extraChoices.map(([key,label])=>{
-      const lines = distributeExtra(entry.amount,key,debt,goal,debtShare);
+    ${action('Conectar al borrador del período','connect-extra','alt')}
+    ${[...extraChoices,...fromBudget].map(([key,label])=>{
+      const lines = planFor(key,debtShare);
       const text = lines.map(line=>shown(line.reserved,entry.currency)+' a '+line.label).join(' · ') || 'Sin destino en esta moneda.';
       return `<label class="strategy ${key===strategy ? 'selected' : ''}"><input type="radio" name="strategy" value="${key}" ${key===strategy ? 'checked' : ''}>
         <span class="row-copy"><strong>${label}</strong><small>${esc(text)}</small></span>${key===strategy ? icon(icons.check) : ''}</label>`;
@@ -753,7 +806,16 @@ function extraPicker(entry, strategy = 'split', debtShare = 6250) {
   `, 'Revisar y confirmar', data=>{
     const share=parseAmount(data.get('debt-share') ?? formNumber(debtShare));
     if (share === null || share > 10000) return dialogueError('Ingresá un porcentaje entre 0 y 100.');
-    review(entry,distributeExtra(entry.amount,data.get('strategy'),debt,goal,share),null);
+    const chosen=data.get('strategy');
+    review({...entry,coversPending:chosen==='smart',pendingSource:chosen==='smart'?latest?.id:undefined},planFor(chosen,share),null);
+  });
+  editor.querySelector('[data-action="connect-extra"]')?.addEventListener('click',()=>{
+    if (entry.currency!==state.currency) {
+      const error=transact(next=>{next.currency=entry.currency;});
+      if (error) return dialogueError(error);
+      render();
+    }
+    forecastForm(entry.date,entry.amount);
   });
   editor.querySelectorAll('[name="strategy"]').forEach(input=>input.addEventListener('change',()=>{
     const share=parseAmount(editor.querySelector('[name="debt-share"]')?.value ?? formNumber(debtShare));
@@ -810,6 +872,9 @@ function review(entry, candidates, existing = null, editing = false) {
   }
 }
 function saveEntry(entry, existing = null) {
+  if (entry.planKey && state.entries.some(item=>item.planKey===entry.planKey&&item.id!==entry.id)) {
+    return dialogueError('Este borrador ya se confirmó como cobro.');
+  }
   if (entry.sourceEntry && ['expense','debt'].includes(entry.type)) {
     const sources=sourcesForPayment(entry,state.entries);
     if (!sources) return dialogueError('El pago supera las reservas y el dinero libre que podés usar en este compromiso.');
@@ -847,10 +912,12 @@ function ruleForm(rule, onboarding = false) {
     .map(item=>[type+':'+item.id,(type==='goal'?'Meta · ':'Deuda · ')+item.name]));
   openForm(rule ? 'Editar destino' : 'Agregar destino',`
     ${field('Nombre','name',`required maxlength="100" value="${esc(rule?.name ?? '')}"`)}
+    ${field('Emoji del sobre (opcional)','emoji',`maxlength="8" value="${esc(rule?.emoji??'')}"`)}
     <label class="field-box"><span>Categoría</span>${select('category',categories.map(x=>[x,x]),rule?.category ?? 'Vivienda')}</label>
-    ${onboarding ? '' : `<label class="field-box"><span>Asignación</span>${select('mode',[['fixed','Monto fijo por pago'],['percent','Porcentaje automático']],rule?.mode ?? 'fixed')}</label>`}
-    ${field(onboarding ? 'Monto fijo' : 'Monto fijo o porcentaje','value',`required inputmode="decimal" value="${rule ? formNumber(rule.value) : ''}"`)}
+    ${onboarding ? '' : `<label class="field-box"><span>Asignación</span>${select('mode',[['fixed','Monto fijo'],['percent','Porcentaje automático'],['weight','Peso relativo'],['unused','En desuso']],rule?.mode ?? 'fixed')}</label>`}
+    ${field(onboarding ? 'Monto fijo' : 'Monto, porcentaje o peso','value',`required inputmode="decimal" value="${rule ? formNumber(rule.value) : ''}"`)}
     ${!onboarding && linked.length ? `<label><span>Vincular con una meta o deuda</span>${select('target',[['','Sin vínculo'],...linked],rule?.targetType ? rule.targetType+':'+rule.targetID : '')}</label>` : ''}
+    ${toggle('Dividir el fijo mensual entre los cobros del calendario','prorate',rule?.prorate)}
     ${toggle('Completar este monto una vez por mes', 'monthly', rule?.monthly)}
     ${field('Día de vencimiento (opcional)','dueDay',`type="number" min="1" max="31" value="${rule?.dueDay ?? ''}"`)}
     <p class="muted">Moneda del destino · ${dataSet.currency}</p>
@@ -859,13 +926,14 @@ function ruleForm(rule, onboarding = false) {
     const value=parseAmount(data.get('value'));
     const name=data.get('name').trim();
     const mode=data.get('mode') ?? 'fixed';
-    if (!value || !name) return dialogueError('Ingresá un nombre y un monto o porcentaje mayor a cero.');
+    if ((mode!=='unused'&&!value) || !name) return dialogueError('Ingresá un nombre y un monto o porcentaje mayor a cero.');
     const others=dataSet.rules.filter(item=>item.id!==rule?.id && item.mode==='percent' && item.currency===dataSet.currency);
+    if (mode==='weight' && value>10000) return dialogueError('Ingresá un peso de hasta 100.');
     if (mode==='percent' && value+sum(others.map(item=>item.value))>10000) return dialogueError('Los porcentajes de esta moneda pueden sumar hasta 100 %.');
     const link=data.get('target');
     const targetType=link ? link.slice(0,4) : undefined;
     const targetID=link ? link.slice(5) : undefined;
-    const updated={targetType,targetID,monthly:mode==='fixed'&&data.has('monthly'),id:rule?.id ?? id(),name,value,mode,category:data.get('category'),currency:dataSet.currency,dueDay:Number(data.get('dueDay'))||null};
+    const updated={targetType,targetID,emoji:data.get('emoji').trim().slice(0,8),prorate:mode==='fixed'&&data.has('prorate'),monthly:mode==='fixed'&&(data.has('monthly')||data.has('prorate')),id:rule?.id ?? id(),name,value:mode==='unused'?(value??0):value,mode,category:data.get('category'),currency:dataSet.currency,dueDay:Number(data.get('dueDay'))||null};
     if (onboarding) {
       setup.rules.push(updated);
       editor.close();
@@ -887,7 +955,8 @@ function targetForm(type, existing) {
     ${goal ? field('Fecha objetivo (opcional)','deadline',`type="date" value="${existing?.deadline||''}"`) :
      field('Cuota mínima mensual','minimum',`inputmode="decimal" value="${existing?.minimum ? formNumber(existing.minimum) : ''}"`) +
      field('Tasa anual (%)','rate',`inputmode="decimal" value="${existing?.rate!=null ? formNumber(existing.rate) : ''}"`) +
-     field('Día de pago','dueDay',`type="number" min="1" max="31" value="${existing?.dueDay||''}"`)}
+     field('Día de pago','dueDay',`type="number" min="1" max="31" value="${existing?.dueDay||''}"`) +
+     toggle('Pausar esta deuda en el reparto y la simulación conjunta','paused',existing?.paused)}
   `,goal ? 'Guardar meta' : 'Guardar deuda',data=>{
     const amount=parseAmount(data.get('amount'));
     const name=data.get('name').trim();
@@ -897,7 +966,7 @@ function targetForm(type, existing) {
     if (!goal && existing && amount<existing.total) return dialogueError('El saldo registrado no puede quedar por debajo del principal abonado.');
     const record={...existing,id:existing?.id ?? id(),name,amount,currency:existing?.currency ?? data.get('currency')};
     if (goal) record.deadline=data.get('deadline') || '';
-    else Object.assign(record,{minimum,rate,dueDay:Number(data.get('dueDay'))||null});
+    else Object.assign(record,{minimum,rate,paused:data.has('paused'),dueDay:Number(data.get('dueDay'))||null});
     const list=goal?'goals':'debts';
     finish(next=>{if(existing)next[list]=next[list].map(item=> item.id===record.id ? record : item);else next[list].push(record);},goal?'Meta guardada.':'Deuda guardada.');
   });
@@ -965,10 +1034,13 @@ function exportPdf() {
 function settingsForm(key) {
   if (key==='preferences') return openForm('Monedas y perfil',`
     ${field('Tu nombre','name',`maxlength="40" value="${esc(state.name)}"`)}
+    ${field('Edad (opcional)','age',`type="number" min="1" max="120" value="${state.age??''}"`)}
+    <label><span>Tolerancia al riesgo</span>${select('risk',[['conservative','Conservadora'],['balanced','Equilibrada'],['growth','Crecimiento']],state.risk)}</label>
+    ${toggle('En ingresos bajos, reducir el peso de ocio y salidas','lowIncome',state.lowIncome)}
     <label class="field-box"><span>Moneda principal</span>${select('currency',currencyOptions,state.currency)}</label>
     <label class="field-box"><span>Frecuencia</span>${select('frequency',frequencyOptions,state.frequency)}</label>
     <label class="field-box"><span>Objetivo</span>${select('objective',objectives.map(x=>[x,x]),state.objective)}</label>`,'Guardar',data=>
-      finish(next=>Object.assign(next,Object.fromEntries(data)),'Preferencias guardadas.'));
+      finish(next=>Object.assign(next,Object.fromEntries(data),{age:Number(data.get('age'))||null,lowIncome:data.has('lowIncome')}),'Preferencias guardadas.'));
   if (key==='reminders') return openForm('Recordatorios',`
     ${toggle('Mostrar recordatorios dentro de MONI','reminders',state.reminders)}
     ${field('Próximo cobro','nextPay',`type="date" value="${state.nextPay}"`)}
@@ -979,17 +1051,19 @@ function settingsForm(key) {
     <p class="muted">Los datos de la web se guardan en este navegador. Face ID y el código del dispositivo se configuran en la app nativa.</p>`,'Guardar',data=>
       finish(next=>{next.hideAmounts=data.has('hideAmounts');},'Privacidad guardada.'));
   if (key==='accessibility') return openForm('Accesibilidad',`
+    <label><span>Tamaño de letra</span>${select('fontSize',[['90','Compacto'],['100','Normal'],['115','Grande'],['130','Muy grande']],String(state.fontSize??100))}</label>
     ${toggle('Reducir movimiento dentro de MONI','reduceMotion',state.reduceMotion)}
     ${toggle('Mostrar celebraciones','celebrations',state.celebrations)}
     ${toggle('Vibrar al confirmar, si el navegador lo permite','haptics',state.haptics)}
     <p class="muted">MONI respeta el ajuste de movimiento reducido de tu dispositivo.</p>`,'Guardar',data=>
-      finish(next=>{next.celebrations=data.has('celebrations');next.reduceMotion=data.has('reduceMotion');next.haptics=data.has('haptics');},'Preferencias guardadas.'));
+      finish(next=>{next.celebrations=data.has('celebrations');next.reduceMotion=data.has('reduceMotion');next.fontSize=Number(data.get('fontSize'));next.haptics=data.has('haptics');},'Preferencias guardadas.'));
   if (key==='allocation-mode') return openForm('Modo de reparto',`
     <label class="field-box"><span>Reparto del pago</span>${select('mode',[['review','Confirmar antes de aplicar'],['automatic','Aplicar al registrar']],state.allocationMode)}</label>
     <p class="muted">Si hay faltantes o registrás un extra, siempre se muestra una revisión.</p>`,'Guardar',data=>
       finish(next=>{next.allocationMode=data.get('mode');},'Modo de reparto actualizado.'));
   if (key==='data') return openForm('Datos',`
-    ${action('Guardar respaldo local','backup')}${action('Restaurar un respaldo','import','alt')}
+    ${action('Guardar respaldo local','backup')}
+    ${action('Empezar de cero','reset-profile','alt')}${action('Restaurar un respaldo','import','alt')}
     <a class="button alt" href="#reportes" data-close-editor>Ir a reportes</a>
     <p class="muted">Guardá tu respaldo en un lugar privado. Los datos web y nativos se almacenan por separado.</p>`,'Listo',()=>editor.close());
 }
@@ -1227,6 +1301,126 @@ function movementDetail(entry) {
   `,'Listo',()=>editor.close());
 }
 
+let forecastDate;
+function forecastForm(reference = forecastDate ?? today(), suggestedExtra = null) {
+  forecastDate=reference;
+  const currency=state.currency;
+  const frequency=state.frequency==='flexible'?'biweekly':state.frequency;
+  const schedule=normalizeSchedule(state.schedule);
+  const period=getPayPeriod(frequency,schedule,reference);
+  const key=currency+':'+period.key;
+  const saved=state.forecasts?.[key]??{salary:0,extra:0,checked:[]};
+  const posted=state.entries.find(entry=>entry.planKey===key);
+  if (posted && suggestedExtra!==null) return dialogueError('Este borrador ya se confirmó. Para ese período, registrá el extra por separado.');
+  const planned={id:'draft:'+key,type:'income',date:period.start,frequency,currency,amount:saved.salary+saved.extra};
+  const snapshot=posted?.lines??(planned.amount ? splitSurplus(planned,coordinatedBudget(planned,rulesForPayment(planned),state.entries,schedule),state.entries,surplusOptions(currency)) : []);
+  const spent=sum(state.entries.filter(entry=>['expense','debt'].includes(entry.type) && entry.currency===currency &&
+    entry.date>=period.start && entry.date<=period.end).map(entry=>entry.amount));
+  openForm('Calendario de cobros',`
+    <div class="actions">${action('Anterior','forecast-date','alt',`data-id="${period.previous}" ${period.previous<'1900-02-01'?'disabled':''}`)}
+    ${action('Actual','forecast-date','alt',`data-id="${today()}"`)}
+    ${action('Siguiente','forecast-date','alt',`data-id="${period.next}" ${period.next>'9998-11-30'?'disabled':''}`)}</div>
+    <strong>${dateLabel(period.start)} – ${dateLabel(period.end)}</strong>
+    <p class="muted">Cobro ${period.paymentIndex+1} de ${period.paymentsInMonth} en el mes · ${currency}</p>
+    ${field('Ir a una fecha','forecastDate',`type="date" min="1900-02-01" max="9998-11-30" value="${reference}"`)}
+    ${action('Configurar calendario','schedule','alt')}
+    ${posted?listInfo('Pago registrado',shown(posted.amount,currency),'check'):''}
+    ${field('Salario estimado','salary',`inputmode="decimal" required value="${formNumber(saved.salary)}"`)}
+    ${field('Extra conectado al borrador','extra',`inputmode="decimal" required value="${formNumber(suggestedExtra??saved.extra)}"`)}
+    ${suggestedExtra!==null?'<p class="muted">Guardá el borrador para conectar este extra. Si había un extra en ese período, este importe lo sustituye.</p>':''}
+    ${saved.extra?action('Quitar extra del borrador','forecast-disconnect','subtle'):''}
+    ${snapshot.map(line=>`<div class="line">${toggle(line.label,'checked',saved.checked.includes(line.id)).replace('name="checked"',`name="checked" value="${esc(line.id)}"`)}
+      <strong>${moneySpan(line.reserved,currency)}</strong>${state.hideAmounts?'':action('Copiar','copy-money','subtle',`data-id="${line.reserved}"`)}</div>`).join('')}
+    ${snapshot.some(line=>line.requested>line.reserved)?alertBox('El ingreso estimado no alcanza para cubrir todos los compromisos.'):''}
+    ${listInfo('Gastos registrados en el período',shown(spent,currency),'wallet')}
+    ${(posted||planned.amount)?listInfo('Ingreso menos gastos registrados',shown((posted?.amount??planned.amount)-spent,currency),'chart'):''}
+    ${planned.amount?listInfo('Disponible sin asignar',shown(remaining(planned.amount,snapshot),currency),'wallet'):''}
+    ${suggestedExtra===null&&!posted&&planned.amount&&period.start<=today()?action('Confirmar cobro con el borrador','forecast-post','alt'):''}
+    <p class="muted">Guardar el borrador permite volver a revisarlo. Confirmá el cobro cuando hayas recibido el dinero.</p>
+  `,'Guardar y calcular',data=>{
+    const salary=parseAmount(data.get('salary'));
+    const extra=parseAmount(data.get('extra'));
+    if (salary===null||extra===null||salary+extra>99999999999) return dialogueError('Revisá los importes del borrador.');
+    if (finish(next=>{next.forecasts={...next.forecasts,[key]:{salary,extra,checked:data.getAll('checked')}};},'Borrador actualizado.')) forecastForm(reference);
+  });
+  editor.querySelector('[name=forecastDate]')?.addEventListener('change',event=>{
+    if (event.target.validity.valid && isDateKey(event.target.value)) forecastForm(event.target.value);
+  });
+  const disconnect=editor.querySelector('[data-action="forecast-disconnect"]');
+  disconnect?.addEventListener('click',()=>{
+    if (finish(next=>{next.forecasts[key].extra=0;},'Extra desconectado.')) forecastForm(reference);
+  });
+  editor.querySelector('[data-action="forecast-post"]')?.addEventListener('click',()=>{
+    entryForm('income',{date:period.start,currency,frequency,amount:planned.amount,planKey:key,
+      name:saved.extra?'Cobro y extra del período':'Cobro del período'});
+  });
+}
+function scheduleForm() {
+  const option=normalizeSchedule(state.schedule);
+  openForm('Configurar calendario',`
+    <label><span>Frecuencia</span>${select('frequency',frequencyOptions.filter(([key])=>key!=='flexible'),state.frequency)}</label>
+    <label><span>Si cobrás por quincena</span>${select('fortnightMode',[['semimonthly','15 y último día del mes'],['every14','Cada 14 días'],['every15','Cada 15 días']],option.fortnightMode)}</label>
+    ${field('Fecha de referencia semanal','weeklyAnchor',`type="date" value="${option.weeklyAnchor}" required`)}
+    ${field('Fecha de referencia quincenal','fortnightAnchor',`type="date" value="${option.fortnightAnchor}" required`)}
+    ${field('Día del cobro mensual','monthlyDay',`type="number" min="1" max="31" value="${option.monthlyDay}" required`)}
+    ${toggle('Incluir las cuotas mensuales de deudas activas','debtQuotas',state.debtQuotas)}
+    <p class="muted">Activá el prorrateo por calendario en cada gasto fijo mensual que querás repartir entre cobros.</p>
+  `,'Guardar calendario',data=>{
+    const values=Object.fromEntries(data);
+    if (!isDateKey(values.weeklyAnchor)||!isDateKey(values.fortnightAnchor)) return dialogueError('Revisá las fechas de referencia.');
+    if (finish(next=>{next.frequency=values.frequency;next.debtQuotas=data.has('debtQuotas');next.schedule=normalizeSchedule({...values,monthlyDay:Number(values.monthlyDay)});},'Calendario actualizado.')) forecastForm();
+  });
+}
+function comparePortfolio() {
+  const currency=state.currency;
+  const accounts=targets('debt').filter(item=>item.currency===currency && item.remaining>0 && !item.paused);
+  openForm('Plan conjunto de deudas',`
+    ${field('Abono extra por mes','extra','inputmode="decimal" value="0" required')}
+    <p class="muted">Avalancha prioriza la tasa más alta. Bola de nieve prioriza el menor saldo. La simulación usa las cuotas y tasas registradas.</p>
+    <div id="portfolio-result" aria-live="polite"></div>
+  `,'Comparar estrategias',data=>{
+    const amount=parseAmount(data.get('extra'));
+    if (amount===null) return dialogueError('Revisá el abono adicional.');
+    if (!accounts.length||accounts.some(item=>!item.minimum||item.rate==null)) return dialogueError('Registrá saldo, cuota y tasa en cada deuda activa.');
+    const summary=(title,strategy)=>{
+      const baseline=debtPortfolio(accounts,0,strategy);
+      const result=debtPortfolio(accounts,amount,strategy);
+      if (!result) return listInfo(title,'La liquidación supera el horizonte de 600 meses.','clock');
+      const savings=baseline?` · ${baseline.month-result.month} meses menos · ${shown(Math.max(0,baseline.interest-result.interest),currency)} de interés ahorrado`:'';
+      return listInfo(title,`${result.month} meses · ${shown(result.interest,currency)} de interés`+savings,'chart')+
+        `<p class="muted">${esc(result.order.join(' → '))}</p>`;
+    };
+    $('#portfolio-result').innerHTML=summary('Avalancha','avalanche')+summary('Bola de nieve','snowball');
+  });
+}
+function conversionForm() {
+  const currency=state.currency;
+  const destination=currency==='CRC'?'USD':'CRC';
+  openForm('Conversión de moneda',`
+    ${field('Monto en '+currency,'amount','inputmode="decimal" required')}
+    ${field('Colones por dólar','rate',`inputmode="decimal" value="${formNumber(state.exchangeRate)}" required`)}
+    <p class="muted">Ingresá tu tipo de cambio. Podés usar el equivalente en un borrador en ${destination}.</p>
+    <div id="conversion-result" aria-live="polite"></div>
+  `,'Calcular',data=>{
+    const amount=parseAmount(data.get('amount'));
+    const rate=parseAmount(data.get('rate'));
+    const result=convertCents(amount,currency,rate);
+    if (result===null) return dialogueError('Revisá el monto y el tipo de cambio.');
+    const error=transact(next=>{next.exchangeRate=rate;});
+    if (error) return dialogueError(error);
+    $('#conversion-result').innerHTML=listInfo('Equivalente',shown(result,destination),'wallet')+
+      action('Usar como salario estimado','converted-draft','alt',`data-id="${result}"`);
+    $('#conversion-result button').addEventListener('click',()=>{
+      const frequency=state.frequency==='flexible'?'biweekly':state.frequency;
+      const period=getPayPeriod(frequency,normalizeSchedule(state.schedule),forecastDate??today());
+      const key=destination+':'+period.key;
+      if (state.forecasts?.[key]?.salary) return dialogueError('Ya existe un salario estimado en ese borrador. Editalo desde su calendario.');
+      if (finish(next=>{next.currency=destination;next.forecasts={...next.forecasts,[key]:{
+        extra:0,checked:[],...next.forecasts?.[key],salary:result}};},'Equivalente guardado en el borrador.')) forecastForm();
+    });
+  });
+}
+
 document.addEventListener('toggle',event=>{
   if (event.target.matches?.('.coord-details[open]')) playMotion('explanation',event.target);
 },true);
@@ -1243,6 +1437,25 @@ document.addEventListener('click',event=>{
     'simulate-debt':'simulator','bucket-expense':'savings','expense-detail':'next'};
   if (animations[key]) requestAnimationFrame(()=>playMotion(animations[key],editor.open?editor.querySelector('form'):main.querySelector('.cash')));
   const entry=()=>state.entries.find(item=>item.id===target);
+  if (key==='reset-profile') return openForm('¿Empezar de cero?',`
+    <p>Esta acción elimina tus pagos, gastos, deudas, metas y borradores de este navegador.</p>
+    ${action('Descargar respaldo primero','backup','alt')}`,'Borrar datos',()=>{
+    if (finish(next=>{for (const property of Object.keys(next)) delete next[property];Object.assign(next,defaults());},'Datos reiniciados.')) {
+      setupStep=0;
+      setup={name:'',currency:'CRC',frequency:'biweekly',objective:objectives[0],rules:[]};
+      forecastDate=undefined;
+      lastAdjustment=null;
+      location.hash='inicio';
+      render();
+    }
+  });
+  if (key==='forecast') return forecastForm();
+  if (key==='forecast-date' && isDateKey(target)) return forecastForm(target);
+  if (key==='schedule') return scheduleForm();
+  if (key==='portfolio') return comparePortfolio();
+  if (key==='conversion') return conversionForm();
+  if (key==='copy-money' && !navigator.clipboard) return notify('Copiar requiere un navegador compatible.');
+  if (key==='copy-money') return navigator.clipboard.writeText(formNumber(Number(target))).then(()=>notify('Monto copiado.'),()=>notify('El navegador no permitió copiar.'));
   if (key==='adjust-plan' && entry()) return adjustPlan(entry(),control.dataset.rule);
   if (key==='undo-adjustment') return undoAdjustment();
   if (key==='surplus-view') return surplusView();

@@ -249,6 +249,7 @@ struct DebtsView: View {
                     }
                 }
             }
+            NavigationLink("Comparar avalancha y bola de nieve") { PortfolioView(currency: selected) }.buttonStyle(.bordered)
             PrimaryButton("Agregar deuda", icon: "plus") { creating = true }
             CurrencyPicker(currency: Binding(get: { selected }, set: { currency = $0 }))
         }
@@ -338,6 +339,7 @@ private struct DebtEditor: View {
     @State private var rate: String
     @State private var currency: Currency?
     @State private var dueDay: Int
+    @State private var paused: Bool
 
     init(debt: Debt?) {
         self.debt = debt
@@ -347,6 +349,7 @@ private struct DebtEditor: View {
         _rate = State(initialValue: debt?.annualRateBasisPoints.map { MoneyInput.string($0) } ?? "")
         _currency = State(initialValue: debt?.currency)
         _dueDay = State(initialValue: debt?.dueDay ?? 0)
+        _paused = State(initialValue: debt?.paused == true)
     }
 
     private var selected: Currency { currency ?? store.profile.currency }
@@ -363,6 +366,7 @@ private struct DebtEditor: View {
                     }
                 }
                 DayPicker(selection: $dueDay)
+                Toggle("Pausar en reparto y simulación conjunta",isOn: $paused)
             }
             Section("Para simulaciones") {
                 TextField("Tasa anual % (opcional)", text: $rate).keyboardType(.decimalPad)
@@ -389,6 +393,7 @@ private struct DebtEditor: View {
             return
         }
         var next = Debt(title: String(name.prefix(120)), principal: total, currency: selected, minimum: payment, annualRateBasisPoints: apr, dueDay: dueDay > 0 ? dueDay : nil)
+        next.paused=paused
         if let debt { next.id = debt.id }
         if store.change({ ledger in
             if let index = ledger.debts.firstIndex(where: { $0.id == next.id }) { ledger.debts[index] = next }
@@ -454,6 +459,48 @@ private struct DebtSimulator: View {
             } else {
                 StatusNote(title: "Con estos datos no se puede calcular una fecha de salida en hasta 50 años.", warning: true)
             }
+        }
+    }
+}
+
+private struct PortfolioView: View {
+    @EnvironmentObject private var store: MoniStore
+    let currency: Currency
+    @State private var extra = "0"
+
+    var body: some View {
+        let active=store.ledger.debts.filter { $0.currency==currency && $0.paused != true && store.ledger.debtBalance($0)>0 }
+        let accounts=active.compactMap { debt in
+            debt.annualRateBasisPoints.map {
+                PortfolioDebt(name: debt.title,balance: store.ledger.debtBalance(debt),rate: $0,minimum: debt.minimum)
+            }
+        }
+        Page {
+            MoneyField(title: "Abono extra por mes",value: $extra,currency: currency)
+            if let amount=MoneyInput.parse(extra), !accounts.isEmpty, accounts.count==active.count,
+               accounts.allSatisfy({ $0.minimum>0 }) {
+                scenario("Avalancha",accounts: accounts,amount: amount,snowball: false)
+                scenario("Bola de nieve",accounts: accounts,amount: amount,snowball: true)
+            } else { StatusNote(title: "Registrá la tasa y la cuota mínima de cada deuda activa.",warning: true) }
+            Text("Estimación con las cuotas registradas y tasa constante. El dinero liberado de una cuota pasa a la siguiente deuda.")
+                .font(.footnote).foregroundStyle(Moni.muted)
+        }.navigationTitle("Plan conjunto de deudas")
+    }
+
+    private func scenario(_ title: String,accounts: [PortfolioDebt],amount: MinorUnits,snowball: Bool) -> some View {
+        let baseline=PortfolioEstimate.project(accounts: accounts,extra: 0,snowball: snowball)
+        let result=PortfolioEstimate.project(accounts: accounts,extra: amount,snowball: snowball)
+        return Panel {
+            Text(title).font(.headline)
+            if let result {
+                Text(result.order.joined(separator: " → ")).font(.subheadline)
+                Text("\(result.months) meses estimados")
+                LabeledContent("Interés estimado") { AmountText(value: result.interest,currency: currency) }
+                if let baseline {
+                    Text("\(max(0,baseline.months-result.months)) meses menos")
+                    LabeledContent("Interés ahorrado") { AmountText(value: max(0,baseline.interest-result.interest),currency: currency) }
+                }
+            } else { Text("No se liquida dentro del horizonte de la simulación.") }
         }
     }
 }

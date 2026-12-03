@@ -9,6 +9,7 @@ struct EntryEditor: View {
     let existing: Movement?
     let sourcePayment: UUID?
     let sourceAllocation: UUID?
+    let forecastKey: String?
     @State private var currency: Currency
     @State private var title: String
     @State private var amount: String
@@ -23,16 +24,18 @@ struct EntryEditor: View {
 
     init(kind: RecordKind, currency: Currency, destination: Destination? = nil, defaultTitle: String = "",
          defaultAmount: MinorUnits = 0, defaultCategory: BudgetCategory = .other, existing: Movement? = nil,
-         sourcePayment: UUID? = nil, sourceAllocation: UUID? = nil) {
+         sourcePayment: UUID? = nil, sourceAllocation: UUID? = nil,
+         forecastKey: String? = nil, defaultDate: Date = .now) {
         self.kind = kind
         self.destination = destination
         self.existing = existing
         self.sourcePayment = existing?.sourcePayment ?? sourcePayment
         self.sourceAllocation = existing?.sourceAllocation ?? sourceAllocation
+        self.forecastKey = existing?.forecastKey ?? forecastKey
         _currency = State(initialValue: existing?.currency ?? currency)
         _title = State(initialValue: existing?.title ?? defaultTitle)
         _amount = State(initialValue: existing.map { MoneyInput.string($0.amount) } ?? (defaultAmount > 0 ? MoneyInput.string(defaultAmount) : ""))
-        _date = State(initialValue: existing?.date ?? .now)
+        _date = State(initialValue: existing?.date ?? defaultDate)
         _category = State(initialValue: existing?.category ?? defaultCategory)
         _note = State(initialValue: existing?.note ?? "")
         _interest = State(initialValue: existing.map { MoneyInput.string($0.interest) } ?? "")
@@ -58,7 +61,7 @@ struct EntryEditor: View {
                 }
                 DisclosureGroup("Más detalles", isExpanded: $showDetails) {
                     TextField(kind.isIncome ? "Origen (opcional)" : "Concepto", text: $title)
-                    if destination == nil && existing == nil {
+                    if destination == nil && existing == nil && forecastKey == nil {
                         Picker("Moneda", selection: $currency) {
                             ForEach(Currency.allCases) { item in Text(item.rawValue).tag(item) }
                         }
@@ -139,9 +142,12 @@ struct EntryEditor: View {
         var movement = Movement(title: label, kind: kind, amount: units, currency: currency, date: date,
                                 category: selectedCategory, destination: target, interest: interestValue,
                                 note: String(cleanText(note).prefix(500)))
+        movement.forecastKey = forecastKey
+        movement.payFrequency = existing?.payFrequency ?? store.profile.frequency
         movement.sourcePayment = sourcePayment
         movement.sourceAllocation = sourceAllocation
         if let existing {
+            movement.pendingSource = existing.pendingSource
             movement.adjustments = existing.adjustments
             movement.coordinated = existing.coordinated
             movement.id = existing.id
@@ -161,7 +167,7 @@ struct EntryEditor: View {
                 movement.coordinated = true
                 movement.allocations = BudgetEngine.coordinatedPlan(for: movement, ledger: store.ledger).lines
             }
-            if existing == nil && store.profile.allocationBehavior == .automatic && !movement.allocations.contains(where: { $0.shortfall > 0 }) {
+            if existing == nil && forecastKey == nil && store.profile.allocationBehavior == .automatic && !movement.allocations.contains(where: { $0.shortfall > 0 }) {
                 _ = finish(movement)
             } else {
                 stage = EntryStage(movement: movement, chooseExtra: false)
@@ -198,6 +204,7 @@ struct ExtraPicker: View {
     @State private var strategy: ExtraStrategy = .split
     @State private var share = 6250
     @State private var next: Movement?
+    @State private var confirmConnect = false
 
     var body: some View {
         Page {
@@ -205,6 +212,8 @@ struct ExtraPicker: View {
                 Text("Monto para repartir").foregroundStyle(Moni.muted).font(.subheadline)
                 AmountText(value: movement.amount, currency: movement.currency).font(.largeTitle.bold())
             }
+            Button("Conectar al borrador del período") { confirmConnect=true }
+                .buttonStyle(.bordered)
             ForEach(ExtraStrategy.allCases) { item in
                 let plan = BudgetEngine.extra(item, amount: movement.amount, currency: movement.currency, ledger: store.ledger, debtShareBasisPoints: share)
                 Button {
@@ -246,15 +255,41 @@ struct ExtraPicker: View {
             }
             PrimaryButton("Revisar y confirmar", icon: "arrow.right") {
                 var draft = movement
+                if strategy == .smart { draft.pendingSource = BudgetEngine.pendingPayment(currency: movement.currency,ledger: store.ledger)?.id }
                 draft.allocations = BudgetEngine.extra(strategy, amount: movement.amount, currency: movement.currency, ledger: store.ledger, debtShareBasisPoints: share).lines
                 next = draft
             }
+        }
+        .confirmationDialog("¿Conectar este extra?",isPresented: $confirmConnect,titleVisibility: .visible) {
+            Button("Usar como extra del borrador") { connectExtra() }
+            Button("Cancelar",role: .cancel) {}
+        } message: {
+            Text("El extra sustituye el importe extra del borrador del cobro y se registra cuando confirmés ese cobro.")
         }
         .navigationTitle("Tu ingreso extra")
         .navigationBarTitleDisplayMode(.inline)
         .navigationDestination(isPresented: Binding(get: { next != nil }, set: { if !$0 { next = nil } })) {
             if let next { PlanReview(movement: next, existingID: nil, onCommit: onCommit, onClose: onClose) }
         }
+    }
+    private func connectExtra() {
+        let frequency=store.profile.frequency == .flexible ? .biweekly : store.profile.frequency
+        let schedule=store.profile.paySchedule ?? PaySchedule()
+        guard let window=schedule.period(reference: movement.date,frequency: frequency) else { return }
+        let key=window.key(currency: movement.currency,frequency: frequency)
+        if store.ledger.movements.contains(where: { $0.forecastKey==key }) {
+            store.message="Ese borrador ya se confirmó. Registrá el extra por separado."
+            return
+        }
+        var draft=store.ledger.forecasts?[key] ?? ForecastDraft()
+        draft.extra=movement.amount
+        guard draft.amount<=MoneyInput.maximum else { store.message="El borrador supera el monto máximo."; return }
+        if store.change({ ledger in
+            if ledger.profile.paySchedule == nil { ledger.profile.paySchedule=schedule }
+            var drafts=ledger.forecasts ?? [:]
+            drafts[key]=draft
+            ledger.forecasts=drafts
+        }) { onClose() }
     }
 }
 
