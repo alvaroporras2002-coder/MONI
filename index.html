@@ -15,17 +15,10 @@
 </head>
 <body>
   <div class="shell">
-    <header class="top">
-      <a class="brand" href="#inicio" aria-label="MONI, ir a Inicio">
-        <img class="logo-light" src="./web/logo-claro.svg" alt="MONI">
-        <img class="logo-dark" src="./web/logo-oscuro.svg" alt="MONI">
-      </a>
-      <button type="button" id="quick" class="button compact" data-action="income" aria-label="Registrar pago">+ Pago</button>
-    </header>
     <main id="main" tabindex="-1"></main>
     <nav id="tabs" class="tabs" aria-label="Navegación principal"></nav>
   </div>
-  <dialog id="editor" aria-labelledby="dialog-title"></dialog>
+  <dialog id="editor" class="sheet" aria-labelledby="dialog-title"></dialog>
   <div id="announcement" class="toast" role="status" aria-live="polite"></div>
   <noscript>Activá JavaScript en Safari para usar MONI.</noscript>
   <script type="module" src="./web/moni.js"></script>

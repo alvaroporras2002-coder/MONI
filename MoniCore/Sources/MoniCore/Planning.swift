@@ -66,7 +66,7 @@ public enum ExtraStrategy: String, CaseIterable, Identifiable {
 }
 
 public extension BudgetEngine {
-    static func extra(_ strategy: ExtraStrategy, amount: MinorUnits, currency: Currency, ledger: Ledger, debtShare: Int = 60) -> Distribution {
+    static func extra(_ strategy: ExtraStrategy, amount: MinorUnits, currency: Currency, ledger: Ledger, debtShare: Int = 60, debtShareBasisPoints: Int? = nil) -> Distribution {
         let debts = ledger.debts.filter { $0.currency == currency && ledger.debtBalance($0) > 0 }
         let goals = ledger.goals.filter { $0.currency == currency && !$0.paused && ledger.goalTotal($0) < $0.target }
         let preferred = ledger.rules.compactMap(\.destination)
@@ -74,8 +74,9 @@ public extension BudgetEngine {
             ?? debts.first
         let goal = preferred.lazy.filter { $0.kind == .goal }.compactMap { target in goals.first { $0.id == target.id } }.first
             ?? goals.first
-        let share = Int64(min(100, max(0, debtShare)))
-        let debtTarget = strategy == .debt ? amount : strategy == .split ? amount * share / 100 : 0
+        let boundedPercent = min(100, max(0, debtShare))
+        let share = Int64(min(10_000, max(0, debtShareBasisPoints ?? boundedPercent * 100)))
+        let debtTarget = strategy == .debt ? amount : strategy == .split ? amount * share / 10_000 : 0
         let goalTarget = strategy == .goal ? amount : strategy == .split ? amount - debtTarget : 0
         var lines: [Allocation] = []
         if let debt, debtTarget > 0 {

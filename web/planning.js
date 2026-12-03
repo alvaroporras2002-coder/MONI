@@ -33,11 +33,11 @@ export function budget(amount, currency, rules) {
 }
 
 function line(rule, reserved, requested) {
-  return { id: rule.id, label: rule.name, category: rule.category, reserved, requested };
+  return { id: rule.id, label: rule.name, category: rule.category, mode: rule.mode, reserved, requested };
 }
 
-export function distributeExtra(amount, strategy, debt, goal) {
-  const toDebt = strategy === 'debt' ? amount : strategy === 'split' ? Math.floor(amount * 60 / 100) : 0;
+export function distributeExtra(amount, strategy, debt, goal, debtShare = 6250) {
+  const toDebt = strategy === 'debt' ? amount : strategy === 'split' ? Math.floor(amount * Math.min(10000, Math.max(0, debtShare)) / 10000) : 0;
   const toGoal = strategy === 'goal' ? amount : strategy === 'split' ? amount - toDebt : 0;
   return [[debt, 'debt', 'Deuda', toDebt], [goal, 'goal', 'Ahorro', toGoal]]
     .filter(([target, , , planned]) => target && target.remaining > 0 && planned > 0)
@@ -45,4 +45,19 @@ export function distributeExtra(amount, strategy, debt, goal) {
       id: target.id, label: target.name, category, targetType,
       limit: target.remaining, reserved: Math.min(planned, target.remaining), requested: Math.min(planned, target.remaining)
     }));
+}
+
+export function estimateDebt(balance, annualRate, payment) {
+  if (!Number.isSafeInteger(balance) || balance < 0 || !Number.isSafeInteger(payment) ||
+      payment <= 0 || !Number.isSafeInteger(annualRate) || annualRate < 0 || annualRate > 100000) return null;
+  let totalInterest = 0;
+  let months = 0;
+  while (balance > 0 && months < 600) {
+    const interest = Number((BigInt(balance) * BigInt(annualRate) + 60000n) / 120000n);
+    if (payment <= interest) return null;
+    totalInterest += interest;
+    balance -= Math.min(balance, payment - interest);
+    months++;
+  }
+  return balance === 0 ? { months, interest: totalInterest } : null;
 }
