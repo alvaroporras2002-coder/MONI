@@ -224,6 +224,7 @@ struct RuleEditor: View {
     @State private var related: Destination?
     @State private var monthly: Bool
     @State private var prorate: Bool
+    @State private var emoji: String
 
     init(rule: BudgetRule?, defaultCurrency: Currency, fixedOnly: Bool = false, onSave: @escaping (BudgetRule) -> Bool) {
         self.rule = rule
@@ -238,6 +239,7 @@ struct RuleEditor: View {
         _related = State(initialValue: rule?.destination)
         _monthly = State(initialValue: rule?.monthly == true)
         _prorate = State(initialValue: rule?.prorate == true)
+        _emoji = State(initialValue: rule?.emoji ?? "")
     }
 
     private var targets: [NamedDestination] {
@@ -248,6 +250,7 @@ struct RuleEditor: View {
         Form {
             Section("Destino") {
                 TextField("Nombre (por ejemplo, alquiler)", text: $title)
+                TextField("Emoji del sobre (opcional)",text: $emoji)
                 Picker("Categoría", selection: $category) {
                     ForEach(BudgetCategory.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -305,6 +308,7 @@ struct RuleEditor: View {
                               dueDay: day > 0 && related == nil ? day : nil, destination: related)
         next.monthly = mode == .fixed && monthly
         next.prorate = mode == .fixed && monthly && prorate
+        next.emoji=String(cleanText(emoji).prefix(2))
         if let rule { next.id = rule.id }
         if onSave(next) { dismiss() }
     }
@@ -397,6 +401,10 @@ struct PayScheduleEditor: View {
             }
             DatePicker("Referencia semanal",selection: $schedule.weeklyAnchor,displayedComponents: .date)
             DatePicker("Referencia quincenal",selection: $schedule.fortnightAnchor,displayedComponents: .date)
+            Toggle("Incluir las cuotas mensuales de deudas activas",isOn: Binding(
+                get: { store.profile.autoDebtQuotas == true },
+                set: { value in store.change { $0.profile.autoDebtQuotas=value } }
+            ))
             Stepper("Día de cobro mensual: \(schedule.monthlyDay)",value: $schedule.monthlyDay,in: 1...31)
             PrimaryButton("Guardar calendario") {
                 if store.change({ $0.profile.paySchedule=schedule; $0.profile.frequency=frequency }) { dismiss() }

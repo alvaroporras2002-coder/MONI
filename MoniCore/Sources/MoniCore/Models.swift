@@ -93,6 +93,7 @@ public struct Profile: Codable, Equatable {
     public var paySchedule: PaySchedule?
     public var exchangeRate: MinorUnits?
     public var lowerPersonalWeight: Bool?
+    public var autoDebtQuotas: Bool?
     public var age: Int?
     public var risk: String?
 
@@ -164,6 +165,7 @@ public struct BudgetRule: Codable, Identifiable, Equatable {
     public var dueDay: Int?
     public var monthly: Bool?
     public var prorate: Bool?
+    public var emoji: String?
     public var destination: Destination?
 
     public init(title: String, currency: Currency, category: BudgetCategory, mode: RuleMode, value: Int64, dueDay: Int? = nil, destination: Destination? = nil) {
@@ -185,6 +187,7 @@ public struct Allocation: Codable, Identifiable, Equatable {
     public var reserved: MinorUnits
     public var requested: MinorUnits
     public var ruleID: UUID?
+    public var emoji: String?
     public var monthlyObligation: MinorUnits?
     public var shortfall: MinorUnits { max(0, requested - reserved) }
 

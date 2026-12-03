@@ -46,7 +46,7 @@ export function budget(amount, currency, rules) {
 
 function line(rule, reserved, requested) {
   const target = rule.targetType ? {targetType:rule.targetType,targetID:rule.targetID} : {};
-  return { id: rule.id, label: rule.name, category: rule.category, mode: rule.mode, reserved, requested, ...target };
+  return { id: rule.id, label: rule.name, category: rule.category, mode: rule.mode, emoji:rule.emoji, reserved, requested, ...target };
 }
 
 export function distributeExtra(amount, strategy, debt, goal, debtShare = 6250) {

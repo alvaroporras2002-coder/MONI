@@ -74,7 +74,7 @@ const select = (name, options, value) => `<select name="${name}">${options.map((
 )).join('')}</select>`;
 const field = (label, name, options = '') => `<label><span>${esc(label)}</span><input name="${name}" ${options}></label>`;
 const defaults = () => ({ version:1, currency:'CRC', theme:'system', frequency:'biweekly', rules:[], entries:[], goals:[], debts:[],
-  onboarded:false, name:'', objective:objectives[0], nextPay:'', reminders:false, hideAmounts:false, celebrations:true, haptics:true, allocationMode:'review', surplus:{}, reduceMotion:false, forecasts:{}, schedule:null, exchangeRate:51000, fontSize:100, age:null, risk:'balanced', lowIncome:false });
+  onboarded:false, name:'', objective:objectives[0], nextPay:'', reminders:false, hideAmounts:false, celebrations:true, haptics:true, allocationMode:'review', surplus:{}, reduceMotion:false, forecasts:{}, schedule:null, exchangeRate:51000, fontSize:100, age:null, risk:'balanced', lowIncome:false, debtQuotas:false });
 const labelIcons = {Vivienda:'inicio',Servicios:'bolt',Comida:'food',Transporte:'bus',Deuda:'deudas',Ahorro:'metas',Inversión:'chart'};
 const tile = (symbol,tint='') => `<span class="symbol ${tint}">${icon(icons[symbol] ?? icons.wallet)}</span>`;
 const brand = () => '<div class="brand"><img class="logo-light" src="./web/logo-claro.svg" alt="MONI"><img class="logo-dark" src="./web/logo-oscuro.svg" alt="MONI"></div>';
@@ -147,7 +147,7 @@ function validProfile(data) {
       !['onboarded','reminders','hideAmounts','celebrations','haptics'].every(key=>optional(data[key],boolean))) return false;
 
   if (!optional(data.age,value=>Number.isInteger(value)&&value>0&&value<=120) ||
-      !optional(data.risk,value=>['conservative','balanced','growth'].includes(value)) || !optional(data.lowIncome,boolean) ||
+      !optional(data.risk,value=>['conservative','balanced','growth'].includes(value)) || !optional(data.lowIncome,boolean) || !optional(data.debtQuotas,boolean) ||
       !optional(data.exchangeRate,value=>amount(value) && value>0) ||
       !optional(data.fontSize,value=>[90,100,115,130].includes(value)) ||
       !optional(data.schedule,value=>value && isDateKey(value.weeklyAnchor) && isDateKey(value.fortnightAnchor) &&
@@ -163,7 +163,7 @@ function validProfile(data) {
     Object.entries(settings).every(([key,options])=>named(key,currencyOptions)&&settingsValid(options)))) return false;
   const bucket = value => optional(value,value=>Object.prototype.hasOwnProperty.call(surplusNames,value));
 
-  const rulesValid = data.rules.every(item => itemValid(item) && category(item.category) && optional(item.dueDay,day) && optional(item.monthly,boolean) && optional(item.prorate,boolean) &&
+  const rulesValid = data.rules.every(item => itemValid(item) && category(item.category) && optional(item.dueDay,day) && optional(item.monthly,boolean) && optional(item.prorate,boolean) && optional(item.emoji,string) &&
     targetType(item.targetType) && optional(item.targetID,string) &&
     ['fixed','percent','weight','unused'].includes(item.mode) && amount(item.value) && (item.mode === 'fixed' || item.value <= 10000));
   const percentValid = currencyOptions.every(([currency]) =>
@@ -173,7 +173,7 @@ function validProfile(data) {
     data.debts.every(item => itemValid(item) && amount(item.amount) && item.amount > 0 &&
       optional(item.paused,boolean) && optional(item.minimum,amount) && optional(item.rate,value=>amount(value) && value<=100000) && optional(item.dueDay,day));
   const lineValid = line => line && string(line.label) && string(line.id) && category(line.category) &&
-    bucket(line.bucket) && optional(line.cycle,value=>typeof value==='string' && /^\d{4}-\d{2}$/.test(value)) &&
+    bucket(line.bucket) && optional(line.emoji,string) && optional(line.cycle,value=>typeof value==='string' && /^\d{4}-\d{2}$/.test(value)) &&
     optional(line.carried,amount) && optional(line.obligation,amount) && amount(line.reserved) && amount(line.requested) && optional(line.limit,amount) &&
     targetType(line.targetType) && optional(line.targetID,string);
   const entriesValid = data.entries.every(item => itemValid(item) && amount(item.amount) && item.amount > 0 &&
@@ -366,7 +366,7 @@ function allocationList(lines, currency, source = null) {
       line.mode === 'percent' || state.rules.find(rule => rule.id === line.id)?.mode === 'percent' ? 'Porcentaje · cubierto' : 'Fijo · cubierto';
     const label = paid >= Math.max(line.requested,line.reserved) && paid > 0 ? 'Pagado' :
       missed ? 'Faltan ' + shown(missed,currency) : paid > 0 ? 'Pago parcial' : line.reserved ? covered : 'Sin reserva';
-    const details = `${tile(labelIcons[line.category],missed ? 'amber' : '')}<div class="row-copy"><strong>${esc(line.label)}</strong>
+    const details = `${line.emoji?`<span class="symbol" aria-hidden="true">${esc(line.emoji)}</span>`:tile(labelIcons[line.category],missed ? 'amber' : '')}<div class="row-copy"><strong>${esc(line.label)}</strong>
       <small class="${missed && label !== 'Pagado' ? 'warn' : ''}">${label}${line.carried ? ' · Incluye pendiente' : ''}</small></div><strong>${moneySpan(line.reserved,currency)}</strong>`;
     return source ? `<button class="allocation-row" type="button" data-action="expense-detail" data-id="${esc(source.id)}" data-rule="${esc(line.id)}">${details}</button>` :
       `<div class="allocation-row">${details}</div>`;
@@ -748,6 +748,13 @@ function entryForm(type, prefill = {}, existing = null) {
 }
 function rulesForPayment(entry) {
   const rules=activeRules(entry.currency);
+  if (state.debtQuotas) {
+    for (const debt of targets('debt').filter(item=>item.currency===entry.currency && !item.paused && item.minimum>0 && item.remaining>0)) {
+      if (state.rules.some(rule=>rule.targetType==='debt'&&rule.targetID===debt.id)) continue;
+      rules.push({id:'moni-monthly-debt:'+debt.id,name:debt.name,currency:entry.currency,category:'Deuda',
+        mode:'fixed',value:debt.minimum,targetType:'debt',targetID:debt.id,monthly:true,prorate:true});
+    }
+  }
   const threshold=entry.currency==='USD'?80000:40000000;
   const parts=entry.frequency==='weekly'?4:entry.frequency==='monthly'?1:2;
   if (!state.lowIncome || entry.amount>=threshold/parts) return rules;
@@ -905,6 +912,7 @@ function ruleForm(rule, onboarding = false) {
     .map(item=>[type+':'+item.id,(type==='goal'?'Meta · ':'Deuda · ')+item.name]));
   openForm(rule ? 'Editar destino' : 'Agregar destino',`
     ${field('Nombre','name',`required maxlength="100" value="${esc(rule?.name ?? '')}"`)}
+    ${field('Emoji del sobre (opcional)','emoji',`maxlength="8" value="${esc(rule?.emoji??'')}"`)}
     <label class="field-box"><span>Categoría</span>${select('category',categories.map(x=>[x,x]),rule?.category ?? 'Vivienda')}</label>
     ${onboarding ? '' : `<label class="field-box"><span>Asignación</span>${select('mode',[['fixed','Monto fijo'],['percent','Porcentaje automático'],['weight','Peso relativo'],['unused','En desuso']],rule?.mode ?? 'fixed')}</label>`}
     ${field(onboarding ? 'Monto fijo' : 'Monto, porcentaje o peso','value',`required inputmode="decimal" value="${rule ? formNumber(rule.value) : ''}"`)}
@@ -925,7 +933,7 @@ function ruleForm(rule, onboarding = false) {
     const link=data.get('target');
     const targetType=link ? link.slice(0,4) : undefined;
     const targetID=link ? link.slice(5) : undefined;
-    const updated={targetType,targetID,prorate:mode==='fixed'&&data.has('prorate'),monthly:mode==='fixed'&&(data.has('monthly')||data.has('prorate')),id:rule?.id ?? id(),name,value:mode==='unused'?(value??0):value,mode,category:data.get('category'),currency:dataSet.currency,dueDay:Number(data.get('dueDay'))||null};
+    const updated={targetType,targetID,emoji:data.get('emoji').trim().slice(0,8),prorate:mode==='fixed'&&data.has('prorate'),monthly:mode==='fixed'&&(data.has('monthly')||data.has('prorate')),id:rule?.id ?? id(),name,value:mode==='unused'?(value??0):value,mode,category:data.get('category'),currency:dataSet.currency,dueDay:Number(data.get('dueDay'))||null};
     if (onboarding) {
       setup.rules.push(updated);
       editor.close();
@@ -1355,11 +1363,12 @@ function scheduleForm() {
     ${field('Fecha de referencia semanal','weeklyAnchor',`type="date" value="${option.weeklyAnchor}" required`)}
     ${field('Fecha de referencia quincenal','fortnightAnchor',`type="date" value="${option.fortnightAnchor}" required`)}
     ${field('Día del cobro mensual','monthlyDay',`type="number" min="1" max="31" value="${option.monthlyDay}" required`)}
+    ${toggle('Incluir las cuotas mensuales de deudas activas','debtQuotas',state.debtQuotas)}
     <p class="muted">Activá el prorrateo por calendario en cada gasto fijo mensual que querás repartir entre cobros.</p>
   `,'Guardar calendario',data=>{
     const values=Object.fromEntries(data);
     if (!isDateKey(values.weeklyAnchor)||!isDateKey(values.fortnightAnchor)) return dialogueError('Revisá las fechas de referencia.');
-    if (finish(next=>{next.frequency=values.frequency;next.schedule=normalizeSchedule({...values,monthlyDay:Number(values.monthlyDay)});},'Calendario actualizado.')) forecastForm();
+    if (finish(next=>{next.frequency=values.frequency;next.debtQuotas=data.has('debtQuotas');next.schedule=normalizeSchedule({...values,monthlyDay:Number(values.monthlyDay)});},'Calendario actualizado.')) forecastForm();
   });
 }
 function comparePortfolio() {

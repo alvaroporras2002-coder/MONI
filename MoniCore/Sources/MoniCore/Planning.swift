@@ -63,6 +63,7 @@ public enum BudgetEngine {
     private static func line(_ rule: BudgetRule, reserved: MinorUnits, requested: MinorUnits) -> Allocation {
         var allocation = Allocation(title: rule.title, category: rule.category, destination: rule.destination ?? Destination(.rule,rule.id), reserved: reserved, requested: requested)
         allocation.ruleID = rule.id
+        allocation.emoji = rule.emoji
         return allocation
     }
 }

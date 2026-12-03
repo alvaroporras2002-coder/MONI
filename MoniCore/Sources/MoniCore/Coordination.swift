@@ -166,6 +166,17 @@ public extension BudgetEngine {
         }.sorted { $0.date > $1.date }
         var adjusted = ledger
         adjusted.rules = adjusted.rules.filter { $0.currency == payment.currency }
+        if ledger.profile.autoDebtQuotas == true {
+            for debt in ledger.debts where debt.currency == payment.currency && debt.paused != true && ledger.debtBalance(debt)>0 {
+                let destination=Destination(.debt,debt.id)
+                if adjusted.rules.contains(where: { $0.destination == destination || $0.id == debt.id }) { continue }
+                var rule=BudgetRule(title: debt.title,currency: debt.currency,category: .debt,mode: .fixed,value: debt.minimum,destination: destination)
+                rule.id=debt.id
+                rule.monthly=true
+                rule.prorate=true
+                adjusted.rules.append(rule)
+            }
+        }
         let threshold: MinorUnits = payment.currency == .crc ? 40_000_000 : 80_000
         let cadence = payment.payFrequency ?? ledger.profile.frequency
         let periods: MinorUnits = cadence == .weekly ? 4 : cadence == .monthly ? 1 : 2
