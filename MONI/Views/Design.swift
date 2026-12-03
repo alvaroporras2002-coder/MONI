@@ -12,13 +12,15 @@ enum Moni {
         Color(uiColor: UIColor { traits in ui(traits.userInterfaceStyle == .dark ? dark : light) })
     }
 
-    static let paper = color(0xF2F6FA, 0x101A2C)
+    static let paper = color(0xEFF5F6, 0x101A2C)
     static let card = color(0xFFFFFF, 0x1B2A42)
-    static let elevated = color(0xE7EFF8, 0x1B2A42)
-    static let edge = color(0xD4DEEA, 0x354B6C)
+    static let elevated = color(0xE1EBEF, 0x1B2A42)
+    static let edge = color(0xD5E2E6, 0x354B6C)
     static let ink = color(0x101A2C, 0xF2F6FA)
     static let muted = color(0x425572, 0xC0D0E6)
-    static let accent = color(0x016654, 0x68E0C0)
+    static let accent = color(0x07685B, 0x68E0C0)
+    static let heroLight = color(0xF7FBFC, 0x263C58)
+    static let debtSurface = color(0x263B4E, 0x253C55)
     static let accentInk = color(0xFFFFFF, 0x101A2C)
     static let mintWash = color(0xDEF5ED, 0x173D39)
     static let warnWash = color(0xFFEBC8, 0x46341F)
@@ -75,9 +77,11 @@ struct Page<Content: View>: View {
 
 struct Panel<Content: View>: View {
     let tint: Color
+    let highlighted: Bool
     let content: Content
-    init(tint: Color = Moni.card, @ViewBuilder content: () -> Content) {
+    init(tint: Color = Moni.card, highlighted: Bool = false, @ViewBuilder content: () -> Content) {
         self.tint = tint
+        self.highlighted = highlighted
         self.content = content()
     }
 
@@ -85,7 +89,10 @@ struct Panel<Content: View>: View {
         VStack(alignment: .leading, spacing: 14) { content }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(16)
-            .background(tint, in: RoundedRectangle(cornerRadius: 22))
+            .background {
+                RoundedRectangle(cornerRadius: 22).fill(LinearGradient(
+                    colors: [highlighted ? Moni.heroLight : tint,tint], startPoint: .topLeading,endPoint: .bottomTrailing))
+            }
             .overlay { RoundedRectangle(cornerRadius: 22).strokeBorder(Moni.edge.opacity(0.65), lineWidth: 1) }
     }
 }
@@ -212,6 +219,8 @@ struct AllocationBar: View {
     @EnvironmentObject private var store: MoniStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let movement: Movement
+    @State private var drawn = false
+    private var motion: Bool { !reduceMotion && store.profile.reduceMotion != true }
     var body: some View {
         GeometryReader { geometry in
             let total = max(1, movement.amount)
@@ -224,8 +233,12 @@ struct AllocationBar: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .frame(height: 10)
+        .frame(height: 12)
         .clipShape(Capsule())
+        .mask(alignment: .leading) {
+            Rectangle().scaleEffect(x: !motion || drawn ? 1 : 0.001,anchor: .leading)
+        }
+        .onAppear { withAnimation(motion ? .easeOut(duration: 0.55) : nil) { drawn=true } }
         .animation(reduceMotion || store.profile.reduceMotion == true ? nil : .easeOut(duration: 0.25), value: movement.allocations)
         .accessibilityHidden(true)
     }
@@ -241,9 +254,12 @@ struct AllocationRow: View {
             HStack(alignment: .top, spacing: 10) { descriptor; Spacer(minLength: 4); amount }
             VStack(alignment: .leading, spacing: 5) { descriptor; amount.padding(.leading, 46) }
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 5)
+        .padding(.horizontal, pending > 0 ? 8 : 0)
+        .background(pending > 0 ? Moni.warnWash : Color.clear,in: RoundedRectangle(cornerRadius: 12))
     }
 
+    private var pending: MinorUnits { max(0,item.requested-max(item.reserved,paid)) }
     private var descriptor: some View {
         HStack(alignment: .top, spacing: 10) {
             if let emoji=item.emoji,!emoji.isEmpty {
@@ -251,11 +267,11 @@ struct AllocationRow: View {
             } else { IconTile(icon: item.category.icon, color: Moni.category(item.category)) }
             VStack(alignment: .leading, spacing: 3) {
                 Text(item.title).font(.subheadline.weight(.semibold))
-                if item.shortfall > 0 {
+                if pending > 0 {
                     HStack(spacing: 4) {
                         Image(systemName: "exclamationmark.triangle")
                         Text("Faltan")
-                        AmountText(value: item.shortfall, currency: currency)
+                        AmountText(value: pending, currency: currency)
                     }
                     .foregroundStyle(Moni.warn)
                     .font(.caption.weight(.semibold))
@@ -274,3 +290,43 @@ struct AllocationRow: View {
 }
 
 func cleanText(_ value: String) -> String { value.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+struct LedgerReveal: ViewModifier {
+    let index: Int
+    @EnvironmentObject private var store: MoniStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var shown = false
+
+    func body(content: Content) -> some View {
+        let motion = !reduceMotion && store.profile.reduceMotion != true
+        return content
+            .opacity(!motion || shown ? 1 : 0.25)
+            .offset(y: !motion || shown ? 0 : 9)
+            .onAppear {
+                withAnimation(motion ? .easeOut(duration: 0.32).delay(Double(min(index,7))*0.048) : nil) { shown=true }
+            }
+    }
+}
+
+struct MilestoneConfetti: View {
+    @State private var expanded = false
+    private let hues = [Moni.mint,Moni.accent,Color.yellow,Color.purple,Color.cyan]
+
+    var body: some View {
+        ZStack {
+            ForEach(0..<18) { index in
+                let angle=Double(index) * Double.pi / 9
+                RoundedRectangle(cornerRadius: 2)
+                    .fill(hues[index%hues.count])
+                    .frame(width: 5,height: index%3==0 ? 5 : 10)
+                    .rotationEffect(.degrees(expanded ? Double(index)*34 : 0))
+                    .offset(x: expanded ? cos(angle)*Double(26+(index%4)*16) : 0,
+                            y: expanded ? sin(angle)*Double(24+(index%4)*10) : 0)
+                    .opacity(expanded ? 0 : 0.95)
+            }
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+        .onAppear { withAnimation(.easeOut(duration: 0.85)) { expanded=true } }
+    }
+}

@@ -88,6 +88,7 @@ struct MainTabs: View {
                 }
                 .padding(.horizontal, 16)
                 .background(Moni.paper)
+                .overlay { if !motionReduced { MilestoneConfetti().id(milestone) } }
                 .transition(motionReduced ? .identity : .opacity)
             }
         }

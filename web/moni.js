@@ -2,7 +2,7 @@ import {getPayPeriod,isDateKey,normalizeSchedule} from './calendar.js';
 import {convertCents,debtPortfolio,supplementalPlan} from './forecast.js';
 import { budget, distributeExtra, estimateDebt, parseAmount, remaining, sum } from './planning.js';
 import { availableReservation, coordinatedBudget, fundedLine, paidAgainst, paidIndex, shiftReservation, sourcesForPayment, splitSurplus, surplusDefaults, surplusNames, surplusPresets, surplusTotals } from './coordination.js';
-import { animateMoni } from './motion.js';
+import { animateMoni, celebrate, revealLedger, rollAmount } from './motion.js';
 import { makeReportPdf, reportInterval, reportTotals } from './reports.js';
 
 const KEY = 'moni-web-v1';
@@ -22,7 +22,7 @@ const fold = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u03
 const currencyOptions = [['CRC', 'Colones (CRC)'], ['USD', 'Dólares (USD)']];
 const categories = ['Vivienda', 'Servicios', 'Comida', 'Transporte', 'Deuda', 'Ahorro', 'Personal', 'Inversión', 'Otro'];
 const colors = {
-  Vivienda: '#12876f', Servicios: '#d78025', Comida: '#388c79', Transporte: '#8271c0',
+  Vivienda: '#12876f', Servicios: '#d5a34a', Comida: '#388c79', Transporte: '#8271c0',
   Deuda: '#5685cc', Ahorro: '#45af9e', Personal: '#aa5f96', Inversión: '#287b96', Otro: '#8997aa'
 };
 const typeLabels = { income: 'Pago', extra: 'Ingreso extra', expense: 'Gasto', goal: 'Aporte a meta', withdrawal: 'Retiro de meta', debt: 'Abono a deuda' };
@@ -78,7 +78,7 @@ const defaults = () => ({ version:1, currency:'CRC', theme:'system', frequency:'
 const labelIcons = {Vivienda:'inicio',Servicios:'bolt',Comida:'food',Transporte:'bus',Deuda:'deudas',Ahorro:'metas',Inversión:'chart'};
 const tile = (symbol,tint='') => `<span class="symbol ${tint}">${icon(icons[symbol] ?? icons.wallet)}</span>`;
 const brand = () => '<div class="brand"><img class="logo-light" src="./web/logo-claro.svg" alt="MONI"><img class="logo-dark" src="./web/logo-oscuro.svg" alt="MONI"></div>';
-const cash = (label,amount,currency,caption='') => `<div class="cash"><small>${esc(label)}</small><div class="total">${moneySpan(amount,currency)}</div>${caption ? `<small>${esc(caption)}</small>` : ''}</div>`;
+const cash = (label,amount,currency,caption='',body='',variant='') => `<div class="cash ${variant}"><small>${esc(label)}</small><div class="total" ${state.hideAmounts?'':`data-count="${amount}" data-currency="${currency}"`}>${moneySpan(amount,currency)}</div>${caption ? `<small>${esc(caption)}</small>` : ''}${body}</div>`;
 const alertBox = (message, kind = '') => `<p class="notice ${kind}">${icon(kind === 'positive' ? icons.check : icons.warn)}${esc(message)}</p>`;
 const listLink = (mainText, detail, symbol, href, tint='') => `<a href="${href}" class="list-row">${tile(symbol,tint)}<span class="row-copy"><strong>${esc(mainText)}</strong><small>${esc(detail)}</small></span>${icon(icons.next)}</a>`;
 const rowButton = (mainText, detail, symbol, key, target = '', tint = '', rule = '') =>
@@ -253,6 +253,22 @@ const route = () => {
   const key = location.hash.slice(1);
   return navigationPaths.has(key) ? key : 'inicio';
 };
+let lastVisualKey;
+const seenCelebrations=new Set();
+function presentVisuals(current) {
+  const counters=[...main.querySelectorAll('[data-count]')];
+  const key=JSON.stringify([current,state.currency,...counters.map(counter=>counter.dataset.count)]);
+  if (lastVisualKey!==key) {
+    for (const counter of counters) rollAmount(counter.querySelector('.numbers'),Number(counter.dataset.count),value=>money(value,counter.dataset.currency));
+    revealLedger(main);
+    lastVisualKey=key;
+  }
+  const banner=main.querySelector('[data-celebrate]');
+  if (banner && !seenCelebrations.has(banner.dataset.celebrate)) {
+    seenCelebrations.add(banner.dataset.celebrate);
+    celebrate(banner);
+  }
+}
 function render() {
   document.documentElement.dataset.theme = state.theme;
   document.documentElement.dataset.celebrations = state.celebrations;
@@ -270,6 +286,7 @@ function render() {
   const view = current === 'informacion' ? landing : inside ? views[current] : onboarding;
   main.innerHTML = (unavailable ? '<p class="notice">MONI no pudo acceder al almacenamiento. Revisá los permisos del navegador para guardar cambios.</p>' : '') + view();
   drawMotion();
+  presentVisuals(current);
 }
 window.addEventListener('hashchange', () => {
   render();
@@ -368,8 +385,8 @@ function allocationList(lines, currency, source = null) {
       missed ? 'Faltan ' + shown(missed,currency) : paid > 0 ? 'Pago parcial' : line.reserved ? covered : 'Sin reserva';
     const details = `${line.emoji?`<span class="symbol" aria-hidden="true">${esc(line.emoji)}</span>`:tile(labelIcons[line.category],missed ? 'amber' : '')}<div class="row-copy"><strong>${esc(line.label)}</strong>
       <small class="${missed && label !== 'Pagado' ? 'warn' : ''}">${label}${line.carried ? ' · Incluye pendiente' : ''}</small></div><strong>${moneySpan(line.reserved,currency)}</strong>`;
-    return source ? `<button class="allocation-row" type="button" data-action="expense-detail" data-id="${esc(source.id)}" data-rule="${esc(line.id)}">${details}</button>` :
-      `<div class="allocation-row">${details}</div>`;
+    return source ? `<button class="allocation-row ${missed?'is-short':''}" data-category="${esc(line.category)}" type="button" data-action="expense-detail" data-id="${esc(source.id)}" data-rule="${esc(line.id)}">${details}</button>` :
+      `<div class="allocation-row ${missed?'is-short':''}" data-category="${esc(line.category)}">${details}</div>`;
   }).join('')}</div>`;
 }
 function meter(lines, amount) {
@@ -381,18 +398,18 @@ function home() {
   const currency = state.currency;
   const latest = latestIncome();
   const view = latest
-    ? cash('Pago registrado',latest.amount,currency,`${dateLabel(latest.date)} · ${currency}`) + meter(latest.lines,latest.amount)
+    ? cash('Pago registrado',latest.amount,currency,`${dateLabel(latest.date)} · ${currency}`,meter(latest.lines,latest.amount))
     : panel(`<h2>Tu primer pago</h2><p class="muted">Registrá cuánto recibiste para ver el reparto según tus prioridades.</p>${action('Registrar pago','income')}`,'soft');
   const booked = latest ? sum(latest.lines.map(line=>line.reserved)) : 0;
   const paid = latest ? sum(latest.lines.map(line=>paidFor(latest.id,line.id))) : 0;
   const available = latest ? latest.amount-sum(latest.lines.map(line=>fundedLine(state.entries,latest,line))) : 0;
   const pending = latest?.lines.find(line=>line.requested>fundedLine(state.entries,latest,line));
   const allocation = latest
-    ? `<section><h2>Reparto ${state.frequency === 'biweekly' ? 'de la quincena' : 'del pago'}</h2><div class="coord-metrics">
-       ${listInfo('Apartado',shown(booked,currency),'wallet')}${listInfo('Pagado desde este ingreso',shown(paid,currency),'check')}
-       </div>${allocationList(latest.lines,currency,latest)}
+    ? `<section><h2>Reparto ${state.frequency === 'biweekly' ? 'de la quincena' : 'del pago'}</h2>${allocationList(latest.lines,currency,latest)}
        ${action('Ajustar este reparto','adjust-plan','alt',`data-id="${esc(latest.id)}"`)}
-       <div class="line balance-line"><small>Disponible para repartir</small><strong>${moneySpan(available,currency)}</strong></div></section>`
+       <div class="line balance-line"><small>Disponible para repartir</small><strong>${moneySpan(available,currency)}</strong></div><div class="coord-metrics">
+       ${listInfo('Apartado',shown(booked,currency),'wallet')}${listInfo('Pagado desde este ingreso',shown(paid,currency),'check')}
+       </div></section>`
     : '';
   return `<div class="stack home-screen">
     <div class="title-row"><h1>${esc(homeTitle())}</h1>${settingIcon()}</div>
@@ -481,20 +498,24 @@ function targets(type) {
     return { ...item, total: direct + assigned, remaining:Math.max(0,item.amount-direct-assigned) };
   });
 }
+function goalBar(value) {
+  return `<div class="goal-progress"><div class="goal-track" role="progressbar" aria-label="Avance de la meta" aria-valuenow="${value}">
+    <span style="width:${value}%"></span></div><strong>${value}%</strong></div>`;
+}
 function goals() {
   const items = targets('goal').filter(item => item.currency === state.currency);
   const principal = items[0];
   const progress = item => Math.min(100,Math.floor(100*item.total/item.amount));
   return heading('Tus metas') + `<div class="stack">
     ${principal ? `<button type="button" class="cash target-card" data-action="target-goal" data-id="${esc(principal.id)}">
-      <h2>${esc(principal.name)}</h2><div class="total">${moneySpan(principal.total,principal.currency)}</div>
+      <h2>${esc(principal.name)}</h2><div class="total" ${state.hideAmounts?'':`data-count="${principal.total}" data-currency="${principal.currency}"`}>${moneySpan(principal.total,principal.currency)}</div>
       <small>de ${shown(principal.amount,principal.currency)}${principal.paused ? ' · En pausa' : ''}</small>
-      <progress max="100" value="${progress(principal)}" aria-label="Avance de la meta"></progress></button>
-      ${items.slice(1).map(item => rowButton(item.name,`${shown(item.total,item.currency)} de ${shown(item.amount,item.currency)} · ${item.paused ? 'En pausa' : progress(item)+' %'}`,'metas','target-goal',item.id)).join('')}` :
+      ${goalBar(progress(principal))}</button>
+      ${items.slice(1).map(item=>`<div class="goal-secondary">${rowButton(item.name,`${shown(item.total,item.currency)} de ${shown(item.amount,item.currency)}`,'metas','target-goal',item.id)}${goalBar(progress(item))}</div>`).join('')}` :
       panel('<p class="muted">Separá plata para lo que querés lograr.</p>')}
     ${action('Crear meta','new-goal')}
-    ${state.celebrations && principal && principal.total >= principal.amount ? alertBox('¡Meta alcanzada!','positive') :
-      state.celebrations && principal && progress(principal)>=50 ? alertBox('¡Ya llegaste a la mitad de tu meta!','positive') : ''}
+    ${state.celebrations && principal && progress(principal)>=50 ?
+      `<div class="goal-celebration" data-celebrate="${esc(principal.id)}:${progress(principal)>=100?100:50}">${alertBox(progress(principal)>=100?'¡Meta alcanzada!':'¡Ya llegaste a la mitad de tu meta!','positive')}</div>`:''}
     ${currencySwitch()}
   </div>`;
 }
@@ -505,7 +526,7 @@ function debts() {
   const active = items.find(item => item.remaining>0 && !item.paused);
   const badge = item => item.remaining === 0 ? 'Cubierta' : item.paused ? 'En pausa' : item.dueDay ? 'Próximo pago · día '+item.dueDay : 'Saldo pendiente';
   return heading('Tus deudas') + `<div class="stack">
-    ${cash('Saldo registrado',total,state.currency,minimum ? 'Cuota mínima mensual · '+shown(minimum,state.currency) : '')}
+    ${cash('Saldo registrado',total,state.currency,minimum ? 'Cuota mínima mensual · '+shown(minimum,state.currency) : '',`<span class="visual-orbit" aria-hidden="true">${icon(icons.deudas)}</span>`,'debt-hero')}
     ${items.map(item => rowButton(item.name,`${badge(item)} · ${shown(item.remaining,item.currency)}`,'deudas','target-debt',item.id)).join('')}
     ${active ? action('Simular aportes','simulate-debt','',`data-id="${esc(active.id)}"`) + action('Registrar abono','transfer-debt','alt',`data-id="${esc(active.id)}"`) : ''}
     ${active && active.rate == null ? alertBox('Agregá la tasa para estimar intereses.') : ''}
@@ -542,10 +563,12 @@ function targetDetail(type, key) {
 function compareDebt(key) {
   const target = targets('debt').find(item => item.id === key);
   if (!target) return;
+  const maxExtra=Math.max(100,target.minimum??0);
   openForm('Simulá tus abonos', `
     ${cash('Saldo registrado',target.remaining,target.currency)}
     ${field('Cuota mínima','minimum',`inputmode="decimal" required value="${target.minimum ? formNumber(target.minimum) : ''}"`)}
     ${field('Aporte extra','extra','inputmode="decimal" placeholder="0"')}
+    <label><span>Ajustar el aporte extra</span><input class="debt-slider" type="range" name="extraRange" min="0" max="${maxExtra}" step="1" value="0"></label>
     ${field('Tasa anual (%)','rate',`inputmode="decimal" required value="${target.rate == null ? '' : formNumber(target.rate)}"`)}
     <p class="muted">Usá la tasa anual de tu deuda. Los resultados son estimaciones y no incluyen comisiones.</p>
     <div id="debt-results" class="stack" aria-live="polite"></div>
@@ -559,6 +582,21 @@ function compareDebt(key) {
     $('#debt-results').innerHTML=listInfo('Plan actual',desc(estimateDebt(target.remaining,rate,minimum)),'clock') +
        listInfo('Plan con extra',desc(estimateDebt(target.remaining,rate,minimum+extra)),'chart');
   });
+  const form=editor.querySelector('form');
+  form.elements.extraRange.addEventListener('input',event=>{
+    form.elements.extra.value=formNumber(Number(event.target.value));
+  });
+  form.elements.extraRange.addEventListener('change',()=>form.requestSubmit());
+  form.elements.extra.addEventListener('input',event=>{
+    const amount=parseAmount(event.target.value);
+    if (amount!==null) form.elements.extraRange.value=String(Math.min(amount,maxExtra));
+  });
+}
+function guideCard(title,detail,art,key,target='') {
+  return `<button type="button" class="guide-card" data-action="${key}" data-id="${target}">
+    <span class="guide-art" aria-hidden="true"><img src="./web/guide-${art}.jpg" alt="" loading="lazy"></span>
+    <strong>${esc(title)}</strong><small>${esc(detail)}</small>
+  </button>`;
 }
 function explore() {
   const entry = latestIncome();
@@ -568,10 +606,12 @@ function explore() {
     <div class="actions"><a class="pill" href="#consejos" data-action="scroll-guide" data-id="consejos">Consejos</a><a class="pill secondary" href="#inversion" data-action="scroll-guide" data-id="inversion">Inversión</a></div>
     <div id="consejos">${missed ? rowButton('Tu próximo paso',`${missed.label} sin cubrir · ${shown(missed.requested-missed.reserved,entry.currency)}`,'bolt','expense-detail',entry.id,'amber',missed.id) :
       listInfo('Tu próximo paso','Revisá tus avances para el próximo cobro','bolt')}</div>
-    <h2 id="inversion">Guías de inversión</h2>
-    ${rowButton('Invertir en Costa Rica','Qué comparar antes de empezar','explorar','guide','cr')}
-    ${rowButton('Invertir en el exterior','Moneda, costos y riesgos','chart','guide','ext','blue')}
-    ${rowButton('Simular aportes','Compará montos y plazos','metas','investment-simulation')}
+    <h2 id="inversion">Antes de invertir</h2>
+    <div class="guide-grid">
+    ${guideCard('Invertir en Costa Rica','Qué comparar antes de empezar','ahorro','guide','cr')}
+    ${guideCard('Invertir en el exterior','Moneda, costos y riesgos','guias','guide','ext')}
+    ${guideCard('Simular aportes','Compará montos y plazos','aportes','investment-simulation')}
+    </div>
     ${listLink('Resumen y reportes','Ingresos, gastos y avances','chart','#reportes')}
     ${listLink('Ayuda','Encontrá respuestas','explorar','#ayuda')}
     <a class="foot-link" href="#informacion">Acerca de MONI</a>

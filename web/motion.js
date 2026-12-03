@@ -29,3 +29,59 @@ export function animateMoni(element, key, options = {}) {
   element.animate(complete,
     {duration:reduced?100:options.duration??220,easing:'cubic-bezier(.2,.7,.3,1)',delay:reduced?0:options.delay??0});
 }
+
+export function motionAllowed() {
+  return document.documentElement.dataset.motion !== 'reduced' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
+}
+
+export function rollAmount(element, amount, format, duration = 480) {
+  if (!element || !motionAllowed()) return;
+  const text = element.textContent;
+  element.setAttribute('aria-label',text);
+  let first;
+  const frame = time => {
+    if (!element.isConnected) return;
+    if (first===undefined) first=time;
+    const fraction = Math.min(1,(time-first)/duration);
+    element.textContent = fraction===1 ? text : format(Math.round(amount*(1-(1-fraction)**3)));
+    if (fraction<1) requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+export function revealLedger(container) {
+  if (!container || !motionAllowed()) return;
+  container.querySelectorAll('.allocation-row,.goal-secondary,.guide-card').forEach((row,index)=>{
+    const delay=Math.min(index,7)*48;
+    animateMoni(row,'route',{duration:300,delay});
+    if (row.classList.contains('is-short') && row.animate) {
+      row.animate([{boxShadow:'0 4px 16px #d89e4520'},{boxShadow:'0 1px 16px #d89e4560'},
+        {boxShadow:'0 4px 16px #d89e4520'}],{duration:850,delay:delay+100,easing:'ease-in-out'});
+    }
+  });
+  container.querySelectorAll('.goal-track > span').forEach(bar=>{
+    bar.animate([{transform:'scaleX(0)'},{transform:'scaleX(1)'}],{duration:530,easing:'cubic-bezier(.16,1,.3,1)'});
+  });
+}
+
+export function celebrate(element) {
+  if (!element || !motionAllowed() || !element.animate) return;
+  const colors=['#168574','#58bb9d','#e6ad49','#6d60af','#589ac4'];
+  for (let index=0;index<18;index++) {
+    const particle=document.createElement('span');
+    const angle=index/18*Math.PI*2;
+    const x=Math.cos(angle)*(38+index%4*17);
+    const y=Math.sin(angle)*(27+index%4*13);
+    particle.className='guide-particle';
+    particle.setAttribute('aria-hidden','true');
+    particle.style.background=colors[index%colors.length];
+    element.append(particle);
+    const animation=particle.animate([
+      {transform:'translate(0,0) rotate(0deg)',opacity:0},
+      {transform:`translate(${x}px,${y}px) rotate(${index*27}deg)`,opacity:.95,offset:.55},
+      {transform:`translate(${x}px,${y+36}px) rotate(${index*38}deg)`,opacity:0}
+    ],{duration:720+(index%4)*50,easing:'ease-out'});
+    animation.onfinish=()=>particle.remove();
+    animation.oncancel=()=>particle.remove();
+  }
+}

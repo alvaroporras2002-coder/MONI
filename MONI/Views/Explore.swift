@@ -32,20 +32,39 @@ struct ExploreView: View {
                 linkCard("Simular aportes", "Compará tus aportes y un escenario hipotético.", "chart.line.uptrend.xyaxis")
             }.buttonStyle(.plain)
 
-            Text("Aprender sobre inversión").font(.title3.bold()).accessibilityAddTraits(.isHeader)
-            NavigationLink {
-                InvestmentTopics(initialCurrency: store.profile.currency)
-            } label: {
-                linkCard("Opciones para investigar", "Explorá por plazo, monto disponible y tolerancia al riesgo.", "line.3.horizontal.decrease.circle")
-            }.buttonStyle(.plain)
-            ForEach(InvestmentGuide.allCases) { item in
-                NavigationLink { GuideView(guide: item) } label: {
-                    linkCard(item.rawValue, item.subtitle, item.icon)
+            Text("Antes de invertir").font(.title3.bold()).accessibilityAddTraits(.isHeader)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 140),spacing: 12)],alignment: .leading,spacing: 12) {
+                NavigationLink {
+                    InvestmentTopics(initialCurrency: store.profile.currency)
+                } label: {
+                    learningCard("Opciones para investigar", "Plazo y tolerancia al riesgo", "ahorro")
                 }.buttonStyle(.plain)
+                ForEach(Array(InvestmentGuide.allCases.enumerated()),id: \.element.id) { index,item in
+                    NavigationLink { GuideView(guide: item) } label: {
+                        learningCard(item.rawValue,item.subtitle,index%2==0 ? "guias" : "aportes")
+                    }.buttonStyle(.plain)
+                    .modifier(LedgerReveal(index: index))
+                }
             }
             NavigationLink { HelpView() } label: { Label("Ayuda de MONI", systemImage: "questionmark.circle") }
         }
         .navigationTitle("Explorar")
+    }
+
+    private func learningCard(_ title: String,_ subtitle: String,_ art: String) -> some View {
+        VStack(alignment: .leading,spacing: 7) {
+            GeometryReader { proxy in
+                Image("Guide-"+art).resizable().scaledToFill()
+                    .frame(width: proxy.size.width,height: 90).clipped()
+                    .accessibilityHidden(true)
+            }.frame(height: 90)
+            Text(title).font(.subheadline.bold()).padding(.horizontal,10)
+            Text(subtitle).font(.caption).foregroundStyle(Moni.muted).padding(.horizontal,10)
+        }
+        .frame(maxWidth: .infinity,alignment: .leading)
+        .padding(.bottom,10)
+        .background(Moni.card,in: RoundedRectangle(cornerRadius: 15))
+        .clipShape(RoundedRectangle(cornerRadius: 15))
     }
 
     private func linkCard(_ title: String, _ subtitle: String, _ icon: String) -> some View {
