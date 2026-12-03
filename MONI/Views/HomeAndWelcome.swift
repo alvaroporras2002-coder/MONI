@@ -254,11 +254,6 @@ struct HomeView: View {
                 Text("Este pago quedó disponible para repartir. Podés editarlo desde Movimientos.")
                     .font(.subheadline).foregroundStyle(Moni.muted)
             }
-            LabeledContent("Apartado") { AmountText(value: movement.amount-movement.unassigned,currency: selected) }
-                .padding(.vertical, 5)
-            LabeledContent("Pagado desde este ingreso") {
-                AmountText(value: movement.allocations.reduce(0) { $0 + store.ledger.paid(for: movement,allocation: $1) },currency: selected)
-            }.padding(.vertical, 5)
             ForEach(Array(movement.allocations.enumerated()),id: \.element.id) { index,item in
                 NavigationLink {
                     AllocationDetailView(item: item, movement: movement)
@@ -279,6 +274,11 @@ struct HomeView: View {
                 Spacer(minLength: 5)
                 AmountText(value: store.ledger.freeBalance(of: movement), currency: selected).fontWeight(.semibold)
             }.font(.subheadline).padding(.top, 10)
+            LabeledContent("Apartado") { AmountText(value: movement.amount-movement.unassigned,currency: selected) }
+                .padding(.vertical, 5)
+            LabeledContent("Pagado desde este ingreso") {
+                AmountText(value: movement.allocations.reduce(0) { $0 + store.ledger.paid(for: movement,allocation: $1) },currency: selected)
+            }.padding(.vertical, 5)
             if !movement.allocations.isEmpty {
                 NavigationLink("Ajustar reparto") { RepartitionEditor(paymentID: movement.id).toolbar(.visible, for: .navigationBar) }
                     .buttonStyle(.bordered).frame(minHeight: 44)

@@ -22,7 +22,7 @@ const fold = value => String(value ?? '').normalize('NFD').replace(/[\u0300-\u03
 const currencyOptions = [['CRC', 'Colones (CRC)'], ['USD', 'Dólares (USD)']];
 const categories = ['Vivienda', 'Servicios', 'Comida', 'Transporte', 'Deuda', 'Ahorro', 'Personal', 'Inversión', 'Otro'];
 const colors = {
-  Vivienda: '#12876f', Servicios: '#d78025', Comida: '#388c79', Transporte: '#8271c0',
+  Vivienda: '#12876f', Servicios: '#d5a34a', Comida: '#388c79', Transporte: '#8271c0',
   Deuda: '#5685cc', Ahorro: '#45af9e', Personal: '#aa5f96', Inversión: '#287b96', Otro: '#8997aa'
 };
 const typeLabels = { income: 'Pago', extra: 'Ingreso extra', expense: 'Gasto', goal: 'Aporte a meta', withdrawal: 'Retiro de meta', debt: 'Abono a deuda' };
@@ -405,11 +405,11 @@ function home() {
   const available = latest ? latest.amount-sum(latest.lines.map(line=>fundedLine(state.entries,latest,line))) : 0;
   const pending = latest?.lines.find(line=>line.requested>fundedLine(state.entries,latest,line));
   const allocation = latest
-    ? `<section><h2>Reparto ${state.frequency === 'biweekly' ? 'de la quincena' : 'del pago'}</h2><div class="coord-metrics">
-       ${listInfo('Apartado',shown(booked,currency),'wallet')}${listInfo('Pagado desde este ingreso',shown(paid,currency),'check')}
-       </div>${allocationList(latest.lines,currency,latest)}
+    ? `<section><h2>Reparto ${state.frequency === 'biweekly' ? 'de la quincena' : 'del pago'}</h2>${allocationList(latest.lines,currency,latest)}
        ${action('Ajustar este reparto','adjust-plan','alt',`data-id="${esc(latest.id)}"`)}
-       <div class="line balance-line"><small>Disponible para repartir</small><strong>${moneySpan(available,currency)}</strong></div></section>`
+       <div class="line balance-line"><small>Disponible para repartir</small><strong>${moneySpan(available,currency)}</strong></div><div class="coord-metrics">
+       ${listInfo('Apartado',shown(booked,currency),'wallet')}${listInfo('Pagado desde este ingreso',shown(paid,currency),'check')}
+       </div></section>`
     : '';
   return `<div class="stack home-screen">
     <div class="title-row"><h1>${esc(homeTitle())}</h1>${settingIcon()}</div>

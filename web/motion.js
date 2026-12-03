@@ -52,7 +52,12 @@ export function rollAmount(element, amount, format, duration = 480) {
 export function revealLedger(container) {
   if (!container || !motionAllowed()) return;
   container.querySelectorAll('.allocation-row,.goal-secondary,.guide-card').forEach((row,index)=>{
-    animateMoni(row,'route',{duration:300,delay:Math.min(index,7)*48});
+    const delay=Math.min(index,7)*48;
+    animateMoni(row,'route',{duration:300,delay});
+    if (row.classList.contains('is-short') && row.animate) {
+      row.animate([{boxShadow:'0 4px 16px #d89e4520'},{boxShadow:'0 1px 16px #d89e4560'},
+        {boxShadow:'0 4px 16px #d89e4520'}],{duration:850,delay:delay+100,easing:'ease-in-out'});
+    }
   });
   container.querySelectorAll('.goal-track > span').forEach(bar=>{
     bar.animate([{transform:'scaleX(0)'},{transform:'scaleX(1)'}],{duration:530,easing:'cubic-bezier(.16,1,.3,1)'});
