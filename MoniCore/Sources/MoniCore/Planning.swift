@@ -94,7 +94,7 @@ public struct PeriodSummary: Equatable {
     public var income: MinorUnits = 0
     public var outflow: MinorUnits = 0
     public var savings: MinorUnits = 0
-    public var byCategory: [Category: MinorUnits] = [:]
+    public var byCategory: [BudgetCategory: MinorUnits] = [:]
     public var net: MinorUnits { income - outflow }
 
     public init(_ entries: [Movement]) {

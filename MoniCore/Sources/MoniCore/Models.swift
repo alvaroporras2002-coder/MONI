@@ -90,7 +90,7 @@ public struct Profile: Codable, Equatable {
     public init() {}
 }
 
-public enum Category: String, Codable, CaseIterable, Identifiable {
+public enum BudgetCategory: String, Codable, CaseIterable, Identifiable {
     case housing = "Vivienda", utilities = "Servicios", food = "Comida", transport = "Transporte"
     case debt = "Deuda", savings = "Ahorro", personal = "Personal", investment = "Inversión", other = "Otro"
     public var id: String { rawValue }
@@ -149,13 +149,13 @@ public struct BudgetRule: Codable, Identifiable, Equatable {
     public var id = UUID()
     public var title: String
     public var currency: Currency
-    public var category: Category
+    public var category: BudgetCategory
     public var mode: RuleMode
     public var value: Int64
     public var dueDay: Int?
     public var destination: Destination?
 
-    public init(title: String, currency: Currency, category: Category, mode: RuleMode, value: Int64, dueDay: Int? = nil, destination: Destination? = nil) {
+    public init(title: String, currency: Currency, category: BudgetCategory, mode: RuleMode, value: Int64, dueDay: Int? = nil, destination: Destination? = nil) {
         self.title = title
         self.currency = currency
         self.category = category
@@ -169,13 +169,13 @@ public struct BudgetRule: Codable, Identifiable, Equatable {
 public struct Allocation: Codable, Identifiable, Equatable {
     public var id = UUID()
     public var title: String
-    public var category: Category
+    public var category: BudgetCategory
     public var destination: Destination
     public var reserved: MinorUnits
     public var requested: MinorUnits
     public var shortfall: MinorUnits { max(0, requested - reserved) }
 
-    public init(title: String, category: Category, destination: Destination, reserved: MinorUnits, requested: MinorUnits) {
+    public init(title: String, category: BudgetCategory, destination: Destination, reserved: MinorUnits, requested: MinorUnits) {
         self.title = title
         self.category = category
         self.destination = destination
@@ -191,14 +191,14 @@ public struct Movement: Codable, Identifiable, Equatable {
     public var amount: MinorUnits
     public var currency: Currency
     public var date: Date
-    public var category: Category
+    public var category: BudgetCategory
     public var destination: Destination?
     public var interest: MinorUnits
     public var note: String
     public var allocations: [Allocation]
     public var unassigned: MinorUnits { amount - allocations.reduce(0) { $0 + $1.reserved } }
 
-    public init(title: String, kind: RecordKind, amount: MinorUnits, currency: Currency, date: Date = .now, category: Category = .other, destination: Destination? = nil, interest: MinorUnits = 0, note: String = "", allocations: [Allocation] = []) {
+    public init(title: String, kind: RecordKind, amount: MinorUnits, currency: Currency, date: Date = .now, category: BudgetCategory = .other, destination: Destination? = nil, interest: MinorUnits = 0, note: String = "", allocations: [Allocation] = []) {
         self.title = title
         self.kind = kind
         self.amount = amount

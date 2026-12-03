@@ -185,7 +185,7 @@ struct RuleEditor: View {
     @State private var currency: Currency
     @State private var mode: RuleMode
     @State private var value: String
-    @State private var category: Category
+    @State private var category: BudgetCategory
     @State private var day: Int
     @State private var related: Destination?
 
@@ -211,7 +211,7 @@ struct RuleEditor: View {
             Section("Destino") {
                 TextField("Nombre (por ejemplo, alquiler)", text: $title)
                 Picker("Categoría", selection: $category) {
-                    ForEach(Category.allCases) { Text($0.rawValue).tag($0) }
+                    ForEach(BudgetCategory.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Picker("Moneda", selection: $currency) {
                     ForEach(Currency.allCases) { Text($0.rawValue).tag($0) }

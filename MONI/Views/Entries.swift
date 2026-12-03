@@ -11,7 +11,7 @@ struct EntryEditor: View {
     @State private var title: String
     @State private var amount: String
     @State private var date: Date
-    @State private var category: Category
+    @State private var category: BudgetCategory
     @State private var note: String
     @State private var interest: String
     @State private var expenseDestination: Destination?
@@ -19,7 +19,7 @@ struct EntryEditor: View {
     @State private var saving = false
 
     init(kind: RecordKind, currency: Currency, destination: Destination? = nil, defaultTitle: String = "",
-         defaultAmount: MinorUnits = 0, defaultCategory: Category = .other, existing: Movement? = nil) {
+         defaultAmount: MinorUnits = 0, defaultCategory: BudgetCategory = .other, existing: Movement? = nil) {
         self.kind = kind
         self.destination = destination
         self.existing = existing
@@ -57,7 +57,7 @@ struct EntryEditor: View {
                 DatePicker("Fecha", selection: $date, in: ...Date.now, displayedComponents: .date)
                 if kind == .expense {
                     Picker("Categoría", selection: $category) {
-                        ForEach(Category.allCases) { item in Text(item.rawValue).tag(item) }
+                        ForEach(BudgetCategory.allCases) { item in Text(item.rawValue).tag(item) }
                     }
                     if destination == nil && !ruleChoices.isEmpty {
                         Picker("Vincular con un gasto fijo", selection: $expenseDestination) {

@@ -267,7 +267,7 @@ final class MoniStore: ObservableObject {
 struct NamedDestination: Identifiable {
     let destination: Destination
     let title: String
-    let category: Category
+    let category: BudgetCategory
     var id: Destination { destination }
 }
 

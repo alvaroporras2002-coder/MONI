@@ -27,7 +27,7 @@ enum Moni {
     static let snow = Color(red: 242/255.0, green: 246/255.0, blue: 250/255.0)
     static let mint = Color(red: 104/255.0, green: 224/255.0, blue: 192/255.0)
 
-    static func category(_ category: Category) -> Color {
+    static func category(_ category: BudgetCategory) -> Color {
         switch category {
         case .housing: return accent
         case .utilities: return color(0xA36112, 0xFFC364)
