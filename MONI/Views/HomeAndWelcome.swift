@@ -125,7 +125,7 @@ struct WelcomeView: View {
     }
 
     private func go(_ value: Int) {
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.22)) { step = value }
+        withAnimation(reduceMotion || store.profile.reduceMotion == true ? nil : .easeInOut(duration: 0.22)) { step = value }
     }
 }
 

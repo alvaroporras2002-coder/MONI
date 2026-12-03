@@ -379,7 +379,7 @@ struct PlanReview: View {
         }
         PrimaryButton("Confirmar reparto", icon: "checkmark") {
             guard let draft, draft.unassigned >= 0, onCommit(draft) else { return }
-            withAnimation(reduceMotion || !store.profile.celebrations ? nil : .easeOut(duration: 0.24)) {
+            withAnimation(reduceMotion || store.profile.reduceMotion == true || !store.profile.celebrations ? nil : .easeOut(duration: 0.24)) {
                 confirmation = draft
             }
         }.disabled(draft == nil || (draft?.unassigned ?? -1) < 0)

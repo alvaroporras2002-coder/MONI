@@ -64,6 +64,8 @@ struct MainTabs: View {
     @EnvironmentObject private var store: MoniStore
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    private var motionReduced: Bool { reduceMotion || store.profile.reduceMotion == true }
+
     var body: some View {
         TabView {
             NavigationStack { HomeView() }
@@ -86,10 +88,10 @@ struct MainTabs: View {
                 }
                 .padding(.horizontal, 16)
                 .background(Moni.paper)
-                .transition(reduceMotion ? .identity : .opacity)
+                .transition(motionReduced ? .identity : .opacity)
             }
         }
-        .animation(reduceMotion ? nil : .easeInOut(duration: 0.22), value: store.milestone)
+        .animation(motionReduced ? nil : .easeInOut(duration: 0.22), value: store.milestone)
         .task(id: store.milestone) {
             guard store.milestone != nil else { return }
             do {
