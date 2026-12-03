@@ -29,7 +29,19 @@ export function budget(amount, currency, rules) {
   const order = [...parts].sort((a, b) => b.fraction - a.fraction || a.index - b.index);
   for (const item of order.slice(0, rounding)) item.reserved += 1;
   for (const item of parts) assigned.set(item.rule.id, line(item.rule, item.reserved, item.reserved));
-  return applicable.map(rule => assigned.get(rule.id));
+  const weighted=applicable.filter(rule=>rule.mode==='weight');
+  const weights=sum(weighted.map(rule=>rule.value));
+  const pool=rest-planned;
+  let weightUsed=0;
+  let distributed=0;
+  for (const rule of weighted) {
+    weightUsed+=rule.value;
+    const cumulative=Number((BigInt(pool)*BigInt(weightUsed)+BigInt(weights)/2n)/BigInt(weights));
+    const portion=cumulative-distributed;
+    assigned.set(rule.id,line(rule,portion,portion));
+    distributed=cumulative;
+  }
+  return applicable.filter(rule=>assigned.has(rule.id)).map(rule => assigned.get(rule.id));
 }
 
 function line(rule, reserved, requested) {

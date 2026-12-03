@@ -11,12 +11,12 @@ public struct Distribution: Equatable {
 public enum BudgetEngine {
     public static func plan(amount: MinorUnits, currency: Currency, ledger: Ledger) -> Distribution {
         let rules = ledger.rules.filter {
-            guard $0.currency == currency else { return false }
+            guard $0.currency == currency, $0.mode != .unused else { return false }
             if let destination = $0.destination, destination.kind == .goal {
                 return ledger.goals.contains { $0.id == destination.id && !$0.paused && ledger.goalTotal($0) < $0.target }
             }
             if let destination = $0.destination, destination.kind == .debt {
-                return ledger.debts.contains { $0.id == destination.id && ledger.debtBalance($0) > 0 }
+                return ledger.debts.contains { $0.id == destination.id && $0.paused != true && ledger.debtBalance($0) > 0 }
             }
             return true
         }
@@ -45,6 +45,18 @@ public enum BudgetEngine {
             let reserve = part.units + (rounding.contains(part.index) ? 1 : 0)
             assigned[rule.id] = line(rule, reserved: reserve, requested: reserve)
         }
+        let weighted = rules.filter { $0.mode == .weight && (1...10_000).contains($0.value) }
+        let totalWeight = weighted.reduce(0) { $0 + $1.value }
+        let pool = remaining - maximum
+        var weight: MinorUnits = 0
+        var distributed: MinorUnits = 0
+        for rule in weighted {
+            weight += rule.value
+            let cumulative = (pool * weight + totalWeight / 2) / totalWeight
+            let portion = cumulative - distributed
+            assigned[rule.id] = line(rule,reserved: portion,requested: portion)
+            distributed = cumulative
+        }
         return Distribution(amount: amount, lines: rules.compactMap { assigned[$0.id] })
     }
 
@@ -57,25 +69,76 @@ public enum BudgetEngine {
 
 public enum ExtraStrategy: String, CaseIterable, Identifiable {
     case debt = "Reducir deuda", goal = "Acelerar una meta", split = "Repartirlo"
+    case smart = "Inteligente", wealth = "Patrimonio (70/30)", paydown = "Priorizar deuda (75/25)"
     public var id: String { rawValue }
     public var icon: String {
         switch self {
         case .debt: return "creditcard"
         case .goal: return "flag"
         case .split: return "arrow.branch"
+        case .smart: return "sparkles"
+        case .wealth: return "chart.line.uptrend.xyaxis"
+        case .paydown: return "creditcard"
         }
     }
 }
 
 public extension BudgetEngine {
+    static func pendingPayment(currency: Currency,ledger: Ledger) -> Movement? {
+        ledger.movements.reversed().filter { $0.kind == .income && $0.currency == currency }
+            .max { $0.date < $1.date }
+    }
+
     static func extra(_ strategy: ExtraStrategy, amount: MinorUnits, currency: Currency, ledger: Ledger, debtShare: Int = 60, debtShareBasisPoints: Int? = nil) -> Distribution {
-        let debts = ledger.debts.filter { $0.currency == currency && ledger.debtBalance($0) > 0 }
+        let debts = ledger.debts.filter { $0.currency == currency && $0.paused != true && ledger.debtBalance($0) > 0 }
         let goals = ledger.goals.filter { $0.currency == currency && !$0.paused && ledger.goalTotal($0) < $0.target }
         let preferred = ledger.rules.compactMap(\.destination)
         let debt = preferred.lazy.filter { $0.kind == .debt }.compactMap { target in debts.first { $0.id == target.id } }.first
             ?? debts.first
         let goal = preferred.lazy.filter { $0.kind == .goal }.compactMap { target in goals.first { $0.id == target.id } }.first
             ?? goals.first
+        if strategy == .smart || strategy == .wealth || strategy == .paydown {
+            var rest = amount
+            var lines: [Allocation] = []
+            if strategy == .smart, let latest = pendingPayment(currency: currency,ledger: ledger) {
+                for allocation in latest.allocations {
+                    let already = ledger.movements.filter { $0.pendingSource == latest.id }.flatMap(\.allocations)
+                        .filter { $0.ruleID != nil && $0.ruleID == allocation.ruleID }.reduce(0) { $0+$1.reserved }
+                    let missing = max(0,allocation.requested-max(allocation.reserved,ledger.paid(for: latest,allocation: allocation))-already)
+                    let reserved = min(rest,missing)
+                    if reserved>0 {
+                        var line=allocation
+                        line.id=UUID()
+                        line.requested=missing
+                        line.reserved=reserved
+                        lines.append(line)
+                        rest-=reserved
+                    }
+                }
+            }
+            let share: MinorUnits = strategy == .paydown ? 75 : strategy == .smart ? 30 : 0
+            var debtAmount: MinorUnits = 0
+            if let debt, share>0 {
+                debtAmount=min(ledger.debtBalance(debt),rest*share/100)
+                if debtAmount>0 {
+                    lines.append(Allocation(title: debt.title,category: .debt,destination: Destination(.debt,debt.id),reserved: debtAmount,requested: 0))
+                }
+            }
+            let personalShare: MinorUnits = strategy == .wealth ? 30 : strategy == .smart ? (debt == nil ? 40 : 30) : 0
+            let personal=rest*personalShare/100
+            let saving=rest-debtAmount-personal
+            var scenario=ledger
+            var options=scenario.surplusOptions(currency: currency)
+            options.personalShare=0
+            options.free=0
+            scenario.profile.surplus=[currency.rawValue:options]
+            let payment=Movement(title: "Extra",kind: .extra,amount: saving,currency: currency)
+            lines += splitSurplus(for: payment,base: [],ledger: scenario).filter { $0.reserved>0 }
+            if personal>0 {
+                lines.append(Allocation(title: SurplusBucket.personal.rawValue,category: .personal,destination: SurplusBucket.personal.destination,reserved: personal,requested: 0))
+            }
+            return Distribution(amount: amount,lines: lines)
+        }
         let boundedPercent = min(100, max(0, debtShare))
         let share = Int64(min(10_000, max(0, debtShareBasisPoints ?? boundedPercent * 100)))
         let debtTarget = strategy == .debt ? amount : strategy == .split ? amount * share / 10_000 : 0
@@ -153,7 +216,9 @@ public enum MoniValidationError: LocalizedError {
 
 public extension Ledger {
     func validate() throws {
-        guard profile.surplus?.values.allSatisfy(\.valid) ?? true, version == 1, movements.count <= 50_000, rules.count <= 300, goals.count <= 300, debts.count <= 300,
+        guard profile.surplus?.values.allSatisfy(\.valid) ?? true,
+              forecasts?.values.allSatisfy(\.valid) ?? true,
+              Self.unique(movements.compactMap(\.forecastKey)), version == 1, movements.count <= 50_000, rules.count <= 300, goals.count <= 300, debts.count <= 300,
               Self.unique(rules.map(\.id)), Self.unique(movements.map(\.id)), Self.unique(goals.map(\.id)), Self.unique(debts.map(\.id)) else {
             throw MoniValidationError.invalidData
         }
@@ -163,7 +228,7 @@ public extension Ledger {
                 throw MoniValidationError.invalidPercentage
             }
         }
-        guard rules.allSatisfy({ Self.validTitle($0.title) && Self.validMoney($0.value) && Self.validDay($0.dueDay) }),
+        guard rules.allSatisfy({ Self.validTitle($0.title) && ($0.mode == .unused || Self.validMoney($0.value)) && ($0.mode != .weight || (1...10_000).contains($0.value)) && Self.validDay($0.dueDay) }),
               goals.allSatisfy({ Self.validTitle($0.title) && Self.validMoney($0.target) }),
               debts.allSatisfy({ Self.validTitle($0.title) && Self.validMoney($0.principal) && Self.validMoney($0.minimum) && Self.validDay($0.dueDay)
                   && ($0.annualRateBasisPoints.map { (0...100_000).contains($0) } ?? true) }) else {
@@ -229,5 +294,5 @@ public extension Ledger {
     }
     private static func validMoney(_ amount: MinorUnits) -> Bool { (1...MoneyInput.maximum).contains(amount) }
     private static func validDay(_ day: Int?) -> Bool { day.map { (1...31).contains($0) } ?? true }
-    private static func unique(_ ids: [UUID]) -> Bool { Set(ids).count == ids.count }
+    private static func unique<Key: Hashable>(_ ids: [Key]) -> Bool { Set(ids).count == ids.count }
 }

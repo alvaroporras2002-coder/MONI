@@ -90,6 +90,11 @@ public struct Profile: Codable, Equatable {
     public var onboarded = false
     public var surplus: [String: SurplusOptions]?
     public var reduceMotion: Bool?
+    public var paySchedule: PaySchedule?
+    public var exchangeRate: MinorUnits?
+    public var lowerPersonalWeight: Bool?
+    public var age: Int?
+    public var risk: String?
 
     public init() {}
 }
@@ -145,7 +150,7 @@ public struct Destination: Codable, Hashable, Identifiable {
 }
 
 public enum RuleMode: String, Codable, CaseIterable, Identifiable {
-    case fixed = "Monto fijo", percentage = "Porcentaje automático"
+    case fixed = "Monto fijo", percentage = "Porcentaje automático", weight = "Peso relativo", unused = "En desuso"
     public var id: String { rawValue }
 }
 
@@ -158,6 +163,7 @@ public struct BudgetRule: Codable, Identifiable, Equatable {
     public var value: Int64
     public var dueDay: Int?
     public var monthly: Bool?
+    public var prorate: Bool?
     public var destination: Destination?
 
     public init(title: String, currency: Currency, category: BudgetCategory, mode: RuleMode, value: Int64, dueDay: Int? = nil, destination: Destination? = nil) {
@@ -208,6 +214,9 @@ public struct Movement: Codable, Identifiable, Equatable {
     public var sourceAllocation: UUID?
     public var adjustments: [RepartitionChange]?
     public var coordinated: Bool?
+    public var forecastKey: String?
+    public var payFrequency: PayFrequency?
+    public var pendingSource: UUID?
     public var unassigned: MinorUnits { amount - allocations.reduce(0) { $0 + $1.reserved } }
 
     public init(title: String, kind: RecordKind, amount: MinorUnits, currency: Currency, date: Date = .now, category: BudgetCategory = .other, destination: Destination? = nil, interest: MinorUnits = 0, note: String = "", allocations: [Allocation] = []) {
@@ -245,6 +254,7 @@ public struct Debt: Codable, Identifiable, Equatable {
     public var title: String
     public var principal: MinorUnits
     public var currency: Currency
+    public var paused: Bool?
     public var minimum: MinorUnits
     public var annualRateBasisPoints: Int64?
     public var dueDay: Int?
@@ -266,6 +276,7 @@ public struct Ledger: Codable, Equatable {
     public var movements: [Movement] = []
     public var goals: [Goal] = []
     public var debts: [Debt] = []
+    public var forecasts: [String: ForecastDraft]?
 
     public init() {}
 

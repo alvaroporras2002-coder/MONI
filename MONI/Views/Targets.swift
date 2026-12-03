@@ -249,6 +249,7 @@ struct DebtsView: View {
                     }
                 }
             }
+            NavigationLink("Comparar avalancha y bola de nieve") { PortfolioView(currency: selected) }.buttonStyle(.bordered)
             PrimaryButton("Agregar deuda", icon: "plus") { creating = true }
             CurrencyPicker(currency: Binding(get: { selected }, set: { currency = $0 }))
         }
@@ -454,6 +455,48 @@ private struct DebtSimulator: View {
             } else {
                 StatusNote(title: "Con estos datos no se puede calcular una fecha de salida en hasta 50 años.", warning: true)
             }
+        }
+    }
+}
+
+private struct PortfolioView: View {
+    @EnvironmentObject private var store: MoniStore
+    let currency: Currency
+    @State private var extra = "0"
+
+    var body: some View {
+        let active=store.ledger.debts.filter { $0.currency==currency && $0.paused != true && store.ledger.debtBalance($0)>0 }
+        let accounts=active.compactMap { debt in
+            debt.annualRateBasisPoints.map {
+                PortfolioDebt(name: debt.title,balance: store.ledger.debtBalance(debt),rate: $0,minimum: debt.minimum)
+            }
+        }
+        Page {
+            MoneyField(title: "Abono extra por mes",value: $extra,currency: currency)
+            if let amount=MoneyInput.parse(extra), !accounts.isEmpty, accounts.count==active.count,
+               accounts.allSatisfy({ $0.minimum>0 }) {
+                scenario("Avalancha",accounts: accounts,amount: amount,snowball: false)
+                scenario("Bola de nieve",accounts: accounts,amount: amount,snowball: true)
+            } else { StatusNote(title: "Registrá la tasa y la cuota mínima de cada deuda activa.",warning: true) }
+            Text("Estimación con las cuotas registradas y tasa constante. El dinero liberado de una cuota pasa a la siguiente deuda.")
+                .font(.footnote).foregroundStyle(Moni.muted)
+        }.navigationTitle("Plan conjunto de deudas")
+    }
+
+    private func scenario(_ title: String,accounts: [PortfolioDebt],amount: MinorUnits,snowball: Bool) -> some View {
+        let baseline=PortfolioEstimate.project(accounts: accounts,extra: 0,snowball: snowball)
+        let result=PortfolioEstimate.project(accounts: accounts,extra: amount,snowball: snowball)
+        return Panel {
+            Text(title).font(.headline)
+            if let result {
+                Text(result.order.joined(separator: " → ")).font(.subheadline)
+                Text("\(result.months) meses estimados")
+                LabeledContent("Interés estimado") { AmountText(value: result.interest,currency: currency) }
+                if let baseline {
+                    Text("\(max(0,baseline.months-result.months)) meses menos")
+                    LabeledContent("Interés ahorrado") { AmountText(value: max(0,baseline.interest-result.interest),currency: currency) }
+                }
+            } else { Text("No se liquida dentro del horizonte de la simulación.") }
         }
     }
 }

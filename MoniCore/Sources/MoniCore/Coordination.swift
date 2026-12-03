@@ -162,10 +162,18 @@ public extension BudgetEngine {
         let calendar = Calendar.current
         let start = calendar.dateInterval(of: .month, for: payment.date)?.start ?? payment.date
         let preceding = ledger.movements.reversed().filter {
-            $0.kind == .income && $0.currency == payment.currency && $0.id != payment.id && $0.date <= payment.date
+            ($0.kind == .income || $0.kind == .extra && $0.pendingSource != nil) && $0.currency == payment.currency && $0.id != payment.id && $0.date <= payment.date
         }.sorted { $0.date > $1.date }
         var adjusted = ledger
         adjusted.rules = adjusted.rules.filter { $0.currency == payment.currency }
+        let threshold: MinorUnits = payment.currency == .crc ? 40_000_000 : 80_000
+        let cadence = payment.payFrequency ?? ledger.profile.frequency
+        let periods: MinorUnits = cadence == .weekly ? 4 : cadence == .monthly ? 1 : 2
+        if ledger.profile.lowerPersonalWeight == true && payment.amount < threshold / periods {
+            for index in adjusted.rules.indices where adjusted.rules[index].mode == .weight && adjusted.rules[index].category == .personal {
+                adjusted.rules[index].value = max(1,adjusted.rules[index].value*3/10)
+            }
+        }
         var obligations: [UUID: MinorUnits] = [:]
         for index in adjusted.rules.indices {
             let rule = adjusted.rules[index]
@@ -180,11 +188,23 @@ public extension BudgetEngine {
             let prior = history.first { !monthly || $0.0.date < start }
             let carry: MinorUnits
             if let (previous, allocation) = prior {
-                carry = max(0, allocation.requested - max(allocation.reserved,ledger.paid(for: previous, allocation: allocation)))
+                if rule.prorate == true, let obligation = allocation.monthlyObligation {
+                    let pastFunded = history.filter { calendar.isDate($0.0.date,equalTo: previous.date,toGranularity: .month) }
+                        .reduce(0) { $0 + max($1.1.reserved,ledger.paid(for: $1.0,allocation: $1.1)) }
+                    carry = max(0,obligation-pastFunded)
+                } else {
+                    carry = max(0, allocation.requested - max(allocation.reserved,ledger.paid(for: previous, allocation: allocation)))
+                }
             } else { carry = 0 }
             let target = same.first?.1.monthlyObligation ?? min(MoneyInput.maximum, rule.value + carry)
             let funded = same.reduce(0) { $0 + max($1.1.reserved,ledger.paid(for: $1.0, allocation: $1.1)) }
-            adjusted.rules[index].value = max(0,target-funded)
+            let schedule = ledger.profile.paySchedule ?? PaySchedule()
+            let frequency = payment.payFrequency ?? ledger.profile.frequency
+            let dates = schedule.dates(in: payment.date,frequency: frequency,calendar: calendar)
+            let elapsed = max(1, dates.filter { $0 <= payment.date }.count)
+            let due = monthly && rule.prorate == true && !dates.isEmpty
+                ? (target * Int64(elapsed) + Int64(dates.count)/2) / Int64(dates.count) : target
+            adjusted.rules[index].value = max(0,due-funded)
             if monthly { obligations[rule.id] = target }
         }
         var plan = plan(amount: payment.amount,currency: payment.currency,ledger: adjusted)
