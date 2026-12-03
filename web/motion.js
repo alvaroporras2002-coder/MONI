@@ -22,6 +22,10 @@ export function animateMoni(element, key, options = {}) {
   if (!element?.animate || !effects[key]) return;
   const reduced = document.documentElement.dataset.motion==='reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (reduced && key!=='route' && key!=='sheet') return;
-  element.animate(reduced ? effects.reduced : effects[key],
+  const frames = reduced ? effects.reduced : effects[key];
+  const defaults = {opacity:1,transform:'none',clipPath:'inset(0)',outlineOffset:'0px'};
+  const properties = [...new Set(frames.flatMap(frame=>Object.keys(frame)))];
+  const complete = frames.map(frame=>Object.fromEntries(properties.map(property=>[property,frame[property]??defaults[property]])));
+  element.animate(complete,
     {duration:reduced?100:options.duration??220,easing:'cubic-bezier(.2,.7,.3,1)',delay:reduced?0:options.delay??0});
 }
