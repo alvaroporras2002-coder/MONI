@@ -702,6 +702,7 @@ struct ForecastView: View {
               salary+extra<=MoneyInput.maximum else { store.message="Revisá los montos estimados."; return }
         let draft=ForecastDraft(salary: salary,extra: extra,marked: Array(marked))
         store.change { ledger in
+            if ledger.profile.paySchedule == nil { ledger.profile.paySchedule=schedule }
             var drafts=ledger.forecasts ?? [:]
             drafts[key]=draft
             ledger.forecasts=drafts

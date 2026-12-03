@@ -462,6 +462,7 @@ struct ForecastConversion: View {
         guard draft.salary==0 else { store.message="Ya existe un salario en el borrador de esa moneda."; return }
         draft.salary=value
         if store.change({ ledger in
+            if ledger.profile.paySchedule == nil { ledger.profile.paySchedule=schedule }
             var drafts=ledger.forecasts ?? [:]
             drafts[key]=draft
             ledger.forecasts=drafts

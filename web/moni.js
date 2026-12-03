@@ -74,7 +74,7 @@ const select = (name, options, value) => `<select name="${name}">${options.map((
 )).join('')}</select>`;
 const field = (label, name, options = '') => `<label><span>${esc(label)}</span><input name="${name}" ${options}></label>`;
 const defaults = () => ({ version:1, currency:'CRC', theme:'system', frequency:'biweekly', rules:[], entries:[], goals:[], debts:[],
-  onboarded:false, name:'', objective:objectives[0], nextPay:'', reminders:false, hideAmounts:false, celebrations:true, haptics:true, allocationMode:'review', surplus:{}, reduceMotion:false, forecasts:{}, schedule:null, exchangeRate:51000, fontSize:100, age:null, risk:'balanced', lowIncome:false, debtQuotas:false });
+  onboarded:false, name:'', objective:objectives[0], nextPay:'', reminders:false, hideAmounts:false, celebrations:true, haptics:true, allocationMode:'review', surplus:{}, reduceMotion:false, forecasts:{}, schedule:normalizeSchedule(), exchangeRate:51000, fontSize:100, age:null, risk:'balanced', lowIncome:false, debtQuotas:false });
 const labelIcons = {Vivienda:'inicio',Servicios:'bolt',Comida:'food',Transporte:'bus',Deuda:'deudas',Ahorro:'metas',Inversión:'chart'};
 const tile = (symbol,tint='') => `<span class="symbol ${tint}">${icon(icons[symbol] ?? icons.wallet)}</span>`;
 const brand = () => '<div class="brand"><img class="logo-light" src="./web/logo-claro.svg" alt="MONI"><img class="logo-dark" src="./web/logo-oscuro.svg" alt="MONI"></div>';
@@ -96,7 +96,7 @@ try {
   storedProfile = localStorage.getItem(KEY);
   const parsed = storedProfile ? JSON.parse(storedProfile) : defaults();
   if (!validProfile(parsed)) throw new Error('Formato inválido');
-  state = { ...defaults(), ...parsed, onboarded: parsed.onboarded ?? ['rules','entries','goals','debts'].some(key => parsed[key].length > 0) };
+  state = { ...defaults(), ...parsed, schedule:parsed.schedule??normalizeSchedule(), onboarded: parsed.onboarded ?? ['rules','entries','goals','debts'].some(key => parsed[key].length > 0) };
 } catch {
   state = defaults();
   unavailable = true;

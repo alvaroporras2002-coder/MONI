@@ -285,6 +285,7 @@ struct ExtraPicker: View {
         draft.extra=movement.amount
         guard draft.amount<=MoneyInput.maximum else { store.message="El borrador supera el monto máximo."; return }
         if store.change({ ledger in
+            if ledger.profile.paySchedule == nil { ledger.profile.paySchedule=schedule }
             var drafts=ledger.forecasts ?? [:]
             drafts[key]=draft
             ledger.forecasts=drafts
