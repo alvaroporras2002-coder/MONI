@@ -86,10 +86,11 @@ const selectors = [
 ];
 
 let state;
+let storedProfile;
 let unavailable = false;
 try {
-  const stored = localStorage.getItem(KEY);
-  const parsed = stored ? JSON.parse(stored) : defaults();
+  storedProfile = localStorage.getItem(KEY);
+  const parsed = storedProfile ? JSON.parse(storedProfile) : defaults();
   if (!validProfile(parsed)) throw new Error('Formato inválido');
   state = { ...defaults(), ...parsed, onboarded: parsed.onboarded ?? ['rules','entries','goals','debts'].some(key => parsed[key].length > 0) };
 } catch {
@@ -106,7 +107,8 @@ let helpSearch = '';
 
 function validProfile(data) {
   if (!data || data.version !== 1 || !['CRC','USD'].includes(data.currency) ||
-      !['rules','entries','goals','debts'].every(name => Array.isArray(data[name]))) return false;
+      !['rules','entries','goals','debts'].every(name => Array.isArray(data[name])) || data.entries.length>50000 ||
+      ['rules','goals','debts'].some(name=>data[name].length>300)) return false;
   const amount = value => Number.isSafeInteger(value) && value >= 0 && value <= 99999999999;
   const optional = (value, valid) => value === undefined || value === null || valid(value);
   const named = (value, options) => options.some(([key]) => value === key);
@@ -116,6 +118,7 @@ function validProfile(data) {
   const boolean = value => typeof value === 'boolean';
   const day = value => Number.isInteger(value) && value >= 1 && value <= 31;
   const category = value => optional(value, value => categories.includes(value));
+  const targetType = value => optional(value,value=>['goal','debt'].includes(value));
   const itemValid = item => item && string(item.id) && string(item.name) && named(item.currency,currencyOptions);
   const unique = items => new Set(items.map(item => item.id)).size === items.length;
   const frequency = value => named(value,frequencyOptions);
@@ -125,6 +128,7 @@ function validProfile(data) {
       !['onboarded','reminders','hideAmounts','celebrations','haptics'].every(key=>optional(data[key],boolean))) return false;
 
   const rulesValid = data.rules.every(item => itemValid(item) && category(item.category) && optional(item.dueDay,day) &&
+    targetType(item.targetType) && optional(item.targetID,string) &&
     ['fixed','percent'].includes(item.mode) && amount(item.value) && (item.mode === 'fixed' || item.value <= 10000));
   const percentValid = currencyOptions.every(([currency]) =>
     sum(data.rules.filter(item => item.currency === currency && item.mode === 'percent').map(item => item.value)) <= 10000);
@@ -134,12 +138,12 @@ function validProfile(data) {
       optional(item.minimum,amount) && optional(item.rate,value=>amount(value) && value<=100000) && optional(item.dueDay,day));
   const lineValid = line => line && string(line.label) && string(line.id) && category(line.category) &&
     amount(line.reserved) && amount(line.requested) && optional(line.limit,amount) &&
-    optional(line.targetType,value=>['goal','debt'].includes(value));
+    targetType(line.targetType) && optional(line.targetID,string);
   const entriesValid = data.entries.every(item => itemValid(item) && amount(item.amount) && item.amount > 0 &&
     Object.prototype.hasOwnProperty.call(typeLabels,item.type) && date(item.date) && category(item.category) &&
     optional(item.frequency,frequency) && optional(item.interest,value=>amount(value) && value<=item.amount) &&
     optional(item.target,string) && optional(item.sourceEntry,string) && optional(item.ruleID,string) &&
-    (Array.isArray(item.lines) && item.lines.every(lineValid) && unique(item.lines) && remaining(item.amount,item.lines)>=0 ||
+    (Array.isArray(item.lines) && item.lines.length<=300 && item.lines.every(lineValid) && unique(item.lines) && remaining(item.amount,item.lines)>=0 ||
       !['income','extra'].includes(item.type) && item.lines===undefined));
   if (!(rulesValid && percentValid && targetsValid && entriesValid &&
       ['rules','entries','goals','debts'].every(set=>unique(data[set])))) return false;
@@ -154,11 +158,13 @@ function validProfile(data) {
     }
     for (const line of entry.lines ?? []) {
       if (line.targetType!=='goal') continue;
-      const target = goals.get(line.id);
+      const target = goals.get(line.targetID ?? line.id);
       if (!target || target.currency!==entry.currency) return false;
       target.total += line.reserved;
     }
   }
+  if (!data.rules.every(rule=> !rule.targetType ||
+    (rule.targetType==='goal'?goals:debts).get(rule.targetID)?.currency===rule.currency)) return false;
   return [...goals.values()].every(item=>item.total>=0) &&
     [...debts.values()].every(item=>item.total<=item.amount);
 }
@@ -170,10 +176,13 @@ function notify(message) {
 function transact(update) {
   if (unavailable) return 'El navegador no pudo cargar los datos guardados. Revisá el acceso al almacenamiento.';
   try {
+    if (localStorage.getItem(KEY)!==storedProfile) return 'El perfil cambió en otra pestaña. Volvé a abrir MONI e intentá de nuevo.';
     const next = JSON.parse(JSON.stringify(state));
     update(next);
     if (!validProfile(next)) return 'Revisá los saldos y los movimientos relacionados antes de guardar este cambio.';
-    localStorage.setItem(KEY, JSON.stringify(next));
+    const serialized=JSON.stringify(next);
+    localStorage.setItem(KEY,serialized);
+    storedProfile=serialized;
     state = next;
     return '';
   } catch { return 'No se pudo guardar. Revisá el almacenamiento del navegador y volvé a intentar.'; }
@@ -238,6 +247,7 @@ function onboarding() {
   const choose = (label,key,chosen) => `<button class="button ${chosen ? 'selected' : 'alt'}" type="button" data-action="setup-choice" data-id="${esc(key)}" aria-pressed="${chosen}">${esc(label)}</button>`;
   let contents;
   if (setupStep === 1) contents = `${heading('¿Cómo recibís tu dinero?')}
+    ${field('Tu nombre (opcional)','setup-name',`maxlength="40" autocomplete="given-name" value="${esc(setup.name)}"`)}
     <div class="stack">${frequencyOptions.map(([key,label]) => choose(label,key,setup.frequency === key)).join('')}</div>
     <label class="field-box"><span>Moneda principal</span>${select('setup-currency',currencyOptions,setup.currency)}</label>`;
   if (setupStep === 2) contents = `${heading('¿Qué cubrís primero?')}
@@ -246,7 +256,7 @@ function onboarding() {
     <p class="muted">Se cubren en el orden que definás.</p>`;
   if (setupStep === 3) contents = `${heading('¿Qué querés lograr?')}
     <div class="stack">${objectives.map(value => choose(value,value,setup.objective === value)).join('')}</div>`;
-  if (setupStep === 4) contents = `${heading('Tu plan está listo.')}
+  if (setupStep === 4) contents = `${heading(setup.name ? `${setup.name}, tu plan está listo.` : 'Tu plan está listo.')}
     ${alertBox('Primero cubrimos tus compromisos.','positive')}
     <div class="line">${tile('inicio')}<span class="row-copy"><strong>${esc(setup.rules[0]?.name ?? 'Gastos fijos')}</strong><small>Tu primera prioridad</small></span></div>
     <div class="line">${tile('metas')}<span class="row-copy"><strong>${esc(setup.objective)}</strong><small>Tu meta inicial</small></span></div>
@@ -289,7 +299,7 @@ function latestIncome(currency = state.currency) {
 }
 function paidFor(entryID,lineID) {
   if (!entryID) return 0;
-  return sum(state.entries.filter(item => item.type === 'expense' && item.sourceEntry === entryID && item.ruleID === lineID)
+  return sum(state.entries.filter(item => ['expense','debt'].includes(item.type) && item.sourceEntry === entryID && item.ruleID === lineID)
     .map(item => item.amount));
 }
 function allocationList(lines, currency, source = null) {
@@ -297,7 +307,7 @@ function allocationList(lines, currency, source = null) {
   return `<div class="allocation-list">${lines.map(line => {
     const missed = Math.max(0,line.requested-line.reserved);
     const paid = paidFor(source?.id,line.id);
-    const covered = line.targetType ? 'Reservado' :
+    const covered = line.targetType && !line.mode ? 'Reservado' :
       line.mode === 'percent' || state.rules.find(rule => rule.id === line.id)?.mode === 'percent' ? 'Porcentaje · cubierto' : 'Fijo · cubierto';
     const label = paid >= Math.max(line.requested,line.reserved) && paid > 0 ? 'Pagado' :
       missed ? 'Faltan ' + shown(missed,currency) : paid > 0 ? 'Pago parcial' : line.reserved ? covered : 'Sin reserva';
@@ -339,6 +349,7 @@ function expenseDetail(entryID, lineID) {
   const line = source?.lines?.find(item => item.id === lineID);
   if (!line) return;
   const rule = state.rules.find(item => item.id === lineID);
+  if (line.targetType === 'goal') return targetDetail('goal',line.targetID??line.id);
   const paid = paidFor(source.id,line.id);
   const due = rule?.dueDay ? 'Día ' + rule.dueDay + ' de cada mes' : 'Sin fecha';
   openForm(line.label,`${cash('Monto reservado',line.reserved,source.currency)}
@@ -346,8 +357,11 @@ function expenseDetail(entryID, lineID) {
     ${listInfo('Asignación', rule?.mode === 'percent' ? 'Porcentaje automático' : 'Monto fijo','settings')}
     ${listInfo('Vence',due,'bell')}
     ${rule ? action('Editar gasto','rule','alt',`data-id="${esc(rule.id)}"`) : ''}`,
-    'Registrar pago', () => entryForm('expense', {name:line.label, currency:source.currency, category:line.category,
-      amount:Math.max(0,line.reserved-paid), sourceEntry:source.id, ruleID:line.id}));
+    'Registrar pago', () => {
+      const prefill = { amount:Math.max(0,line.reserved-paid), sourceEntry:source.id, ruleID:line.id };
+      if (line.targetType==='debt') return transferForm('debt',line.targetID??line.id,false,null,prefill);
+      entryForm('expense', {...prefill,name:line.label,currency:source.currency,category:line.category});
+    });
 }
 function listInfo(title,detail,symbol) {
   return `<div class="list-row">${tile(symbol)}<span class="row-copy"><strong>${esc(title)}</strong><small>${esc(detail)}</small></span></div>`;
@@ -395,7 +409,7 @@ function targets(type) {
       (entry.type === type || type === 'goal' && entry.type === 'withdrawal'))
       .map(entry => entry.type === 'withdrawal' ? -entry.amount : entry.amount - (entry.interest ?? 0)));
     const assigned = type === 'goal' ? sum(state.entries.flatMap(entry => entry.lines ?? [])
-      .filter(line => line.targetType === 'goal' && line.id === item.id).map(line => line.reserved)) : 0;
+      .filter(line => line.targetType === 'goal' && (line.targetID ?? line.id) === item.id).map(line => line.reserved)) : 0;
     return { ...item, total: direct + assigned, remaining:Math.max(0,item.amount-direct-assigned) };
   });
 }
@@ -426,7 +440,7 @@ function debts() {
     ${cash('Saldo registrado',total,state.currency,minimum ? 'Cuota mínima mensual · '+shown(minimum,state.currency) : '')}
     ${items.map(item => rowButton(item.name,`${badge(item)} · ${shown(item.remaining,item.currency)}`,'deudas','target-debt',item.id)).join('')}
     ${active ? action('Simular aportes','simulate-debt','',`data-id="${esc(active.id)}"`) + action('Registrar abono','transfer-debt','alt',`data-id="${esc(active.id)}"`) : ''}
-    ${active && active.rate === undefined ? alertBox('Agregá la tasa para estimar intereses.') : ''}
+    ${active && active.rate == null ? alertBox('Agregá la tasa para estimar intereses.') : ''}
     ${action('Agregar deuda','new-debt',active ? 'alt' : '')}
     ${currencySwitch()}
   </div>`;
@@ -435,7 +449,7 @@ function targetDetail(type, key) {
   const target = targets(type).find(item => item.id === key);
   if (!target) return;
   const isGoal = type === 'goal';
-  const history = [...state.entries].reverse().filter(entry => entry.target === key || entry.lines?.some(line=>line.targetType === type && line.id===key));
+  const history = [...state.entries].reverse().filter(entry => entry.target === key || entry.lines?.some(line=>line.targetType === type && (line.targetID??line.id)===key));
   const milestone = target.deadline && target.remaining > 0 && isGoal ?
     `<p class="muted">Fecha objetivo · ${dateLabel(target.deadline)}</p>` : '';
   openForm(target.name,`
@@ -452,7 +466,7 @@ function targetDetail(type, key) {
     </div>
     <h3>Historial</h3>
     ${history.length ? history.map(entry=> `<div class="line"><span>${esc(entry.name)}<small>${dateLabel(entry.date)}</small></span>
-      <strong>${moneySpan(entry.target===key ? entry.amount : sum(entry.lines.filter(line=>line.id===key && line.targetType===type).map(line=>line.reserved)),target.currency)}</strong></div>`).join('') :
+      <strong>${moneySpan(entry.target===key ? entry.amount : sum(entry.lines.filter(line=>(line.targetID??line.id)===key && line.targetType===type).map(line=>line.reserved)),target.currency)}</strong></div>`).join('') :
       '<p class="muted">Los movimientos asociados aparecerán aquí.</p>'}
   `,'Listo',()=>editor.close());
 }
@@ -463,7 +477,7 @@ function compareDebt(key) {
     ${cash('Saldo registrado',target.remaining,target.currency)}
     ${field('Cuota mínima','minimum',`inputmode="decimal" required value="${target.minimum ? formNumber(target.minimum) : ''}"`)}
     ${field('Aporte extra','extra','inputmode="decimal" placeholder="0"')}
-    ${field('Tasa anual (%)','rate',`inputmode="decimal" required value="${target.rate === undefined ? '' : formNumber(target.rate)}"`)}
+    ${field('Tasa anual (%)','rate',`inputmode="decimal" required value="${target.rate == null ? '' : formNumber(target.rate)}"`)}
     <p class="muted">Usá la tasa anual de tu deuda. Los resultados son estimaciones y no incluyen comisiones.</p>
     <div id="debt-results" class="stack" aria-live="polite"></div>
   `, 'Comparar escenarios',data=>{
@@ -642,18 +656,25 @@ function entryForm(type, prefill = {}, existing = null) {
     if (type === 'expense' || type === 'debt' || type === 'goal' || type === 'withdrawal') return saveEntry(entry,existing);
     if (existing) return review(entry,entry.lines,existing);
     if (type === 'income') {
-      const lines = budget(amount,entry.currency,state.rules);
+      const lines = budget(amount,entry.currency,activeRules(entry.currency));
       if (state.allocationMode === 'automatic' && !lines.some(line=>line.requested>line.reserved)) return saveEntry({...entry,lines},null);
       return review(entry,lines,null);
     }
     extraPicker(entry);
   });
 }
+function activeRules(currency) {
+  const open = new Set([...targets('goal'),...targets('debt')]
+    .filter(item=>item.currency===currency && !item.paused && item.remaining>0).map(item=>item.id));
+  return state.rules.filter(rule=>rule.currency===currency && (!rule.targetType || open.has(rule.targetID)));
+}
 function targetCandidates(currency) {
-  return {
-    goal:targets('goal').find(item => item.currency === currency && !item.paused && item.remaining > 0),
-    debt:targets('debt').find(item => item.currency === currency && item.remaining > 0)
+  const first = type => {
+    const items=targets(type).filter(item=>item.currency===currency && !item.paused && item.remaining>0);
+    const priorityID=activeRules(currency).find(rule=>rule.targetType===type)?.targetID;
+    return items.find(item=>item.id===priorityID) ?? items[0];
   };
+  return {goal:first('goal'),debt:first('debt')};
 }
 function extraPicker(entry, strategy = 'split', debtShare = 6250) {
   const {goal,debt}=targetCandidates(entry.currency);
@@ -680,7 +701,7 @@ function extraPicker(entry, strategy = 'split', debtShare = 6250) {
 function review(entry, candidates, existing = null, editing = false) {
   const lines=candidates.map(line=>({...line}));
   const shortfall=lines.filter(line=>line.requested>line.reserved);
-  const newDestinations=state.rules.filter(rule=>rule.currency===entry.currency && !lines.some(line=>line.id===rule.id));
+  const newDestinations=activeRules(entry.currency).filter(rule=>!lines.some(line=>line.id===rule.id));
   openForm(entry.type==='extra' ? 'Confirmá el extra' : 'Revisá el reparto',`
     ${cash(entry.type==='extra' ? 'Monto recibido' : 'Tu pago',entry.amount,entry.currency)}
     ${editing ? lines.map((line,index)=>`<div class="line">
@@ -712,7 +733,7 @@ function review(entry, candidates, existing = null, editing = false) {
       const edited=editLines(new FormData(form));
       if (!rule) return;
       if (!edited) { event.target.value=''; return dialogueError('Revisá los montos antes de agregar un destino.'); }
-      review(entry,[...edited,{id:rule.id,label:rule.name,category:rule.category,requested:0,reserved:0}],existing,true);
+      review(entry,[...edited,{id:rule.id,label:rule.name,category:rule.category,mode:rule.mode,targetID:rule.targetID,targetType:rule.targetType,requested:0,reserved:0}],existing,true);
     });
   }
 }
@@ -732,7 +753,8 @@ function saveEntry(entry, existing = null) {
   }
   const covered=entry.lines.find(line=>line.category==='Vivienda' && line.requested>0 && line.reserved>=line.requested);
   const pending=entry.lines.find(line=>line.requested>line.reserved);
-  openForm(covered && state.celebrations ? '¡Alquiler cubierto!' : 'Reparto confirmado', `
+  const title=covered && state.celebrations ? (fold(covered.label).includes('alquiler')?'¡Alquiler cubierto!':'¡Prioridad cubierta!') : 'Reparto confirmado';
+  openForm(title, `
     <div class="confirmation-mark" aria-hidden="true"><span>${icon(icons.check)}</span></div>
     <p>${covered ? 'Reservaste '+shown(covered.reserved,entry.currency)+' para '+esc(covered.label)+'.' : 'El reparto ya quedó en tus movimientos.'}</p>
     ${listInfo('Disponible',shown(remaining(entry.amount,entry.lines),entry.currency),'wallet')}
@@ -742,11 +764,15 @@ function saveEntry(entry, existing = null) {
 }
 function ruleForm(rule, onboarding = false) {
   const dataSet=onboarding ? setup : state;
+  const linked=['goal','debt'].flatMap(type=>targets(type)
+    .filter(item=>item.currency===dataSet.currency)
+    .map(item=>[type+':'+item.id,(type==='goal'?'Meta · ':'Deuda · ')+item.name]));
   openForm(rule ? 'Editar destino' : 'Agregar destino',`
     ${field('Nombre','name',`required maxlength="100" value="${esc(rule?.name ?? '')}"`)}
     <label class="field-box"><span>Categoría</span>${select('category',categories.map(x=>[x,x]),rule?.category ?? 'Vivienda')}</label>
     ${onboarding ? '' : `<label class="field-box"><span>Asignación</span>${select('mode',[['fixed','Monto fijo por pago'],['percent','Porcentaje automático']],rule?.mode ?? 'fixed')}</label>`}
     ${field(onboarding ? 'Monto fijo' : 'Monto fijo o porcentaje','value',`required inputmode="decimal" value="${rule ? formNumber(rule.value) : ''}"`)}
+    ${!onboarding && linked.length ? `<label><span>Vincular con una meta o deuda</span>${select('target',[['','Sin vínculo'],...linked],rule?.targetType ? rule.targetType+':'+rule.targetID : '')}</label>` : ''}
     ${field('Día de vencimiento (opcional)','dueDay',`type="number" min="1" max="31" value="${rule?.dueDay ?? ''}"`)}
     <p class="muted">Moneda del destino · ${dataSet.currency}</p>
     ${rule ? action('Eliminar destino','delete-rule','subtle',`data-id="${esc(rule.id)}"`) : ''}
@@ -757,7 +783,10 @@ function ruleForm(rule, onboarding = false) {
     if (!value || !name) return dialogueError('Ingresá un nombre y un monto o porcentaje mayor a cero.');
     const others=dataSet.rules.filter(item=>item.id!==rule?.id && item.mode==='percent' && item.currency===dataSet.currency);
     if (mode==='percent' && value+sum(others.map(item=>item.value))>10000) return dialogueError('Los porcentajes de esta moneda pueden sumar hasta 100 %.');
-    const updated={id:rule?.id ?? id(),name,value,mode,category:data.get('category'),currency:dataSet.currency,dueDay:Number(data.get('dueDay'))||null};
+    const link=data.get('target');
+    const targetType=link ? link.slice(0,4) : undefined;
+    const targetID=link ? link.slice(5) : undefined;
+    const updated={targetType,targetID,id:rule?.id ?? id(),name,value,mode,category:data.get('category'),currency:dataSet.currency,dueDay:Number(data.get('dueDay'))||null};
     if (onboarding) {
       setup.rules.push(updated);
       editor.close();
@@ -794,11 +823,11 @@ function targetForm(type, existing) {
     finish(next=>{if(existing)next[list]=next[list].map(item=> item.id===record.id ? record : item);else next[list].push(record);},goal?'Meta guardada.':'Deuda guardada.');
   });
 }
-function transferForm(type, key, withdrawal = false, existing = null) {
+function transferForm(type, key, withdrawal = false, existing = null, prefill = {}) {
   const target=targets(type).find(item=>item.id===key);
   if (!target) return;
   const label=existing?'Editar movimiento':withdrawal?'Registrar retiro':type==='goal'?'Registrar aporte':'Registrar abono';
-  openForm(label,`<p>${esc(target.name)} · ${target.currency}</p>${field('Monto','amount',`inputmode="decimal" required value="${existing?formNumber(existing.amount):''}"`)}
+  openForm(label,`<p>${esc(target.name)} · ${target.currency}</p>${field('Monto','amount',`inputmode="decimal" required value="${(existing?.amount||prefill.amount)?formNumber(existing?.amount||prefill.amount):''}"`)}
     ${type==='debt' ? field('Interés incluido (opcional)','interest',`inputmode="decimal" placeholder="0" value="${existing?.interest?formNumber(existing.interest):''}"`) : ''}
     ${field('Fecha','date',`type="date" value="${existing?.date??today()}" max="${today()}" required`)}`,'Guardar',data=>{
     const amount=parseAmount(data.get('amount'));
@@ -806,7 +835,8 @@ function transferForm(type, key, withdrawal = false, existing = null) {
     const limit=(withdrawal ? target.total : target.remaining) + (existing ? existing.amount-(existing.interest??0) : 0);
     if (!amount || interest===null || interest>amount || amount-interest>limit) return dialogueError('Revisá el monto y el saldo pendiente.');
     const entry = { id:existing?.id??id(), type:withdrawal?'withdrawal':type, name:target.name, amount, interest,
-      currency:target.currency, date:data.get('date'), target:key, category:type==='debt'?'Deuda':'Ahorro', lines:[] };
+      currency:target.currency, date:data.get('date'), target:key, category:type==='debt'?'Deuda':'Ahorro', lines:[],
+      sourceEntry:existing?.sourceEntry??prefill.sourceEntry, ruleID:existing?.ruleID??prefill.ruleID };
     saveEntry(entry,existing);
   });
 }
@@ -918,7 +948,7 @@ function movementDetail(entry) {
     ${cash(typeLabels[entry.type],entry.amount,entry.currency)}
     <strong>${esc(entry.name)}</strong><p class="muted">${dateLabel(entry.date)} · ${entry.currency}</p>
     ${entry.lines?.length ? allocationList(entry.lines,entry.currency,entry) : ''}
-    ${entry.type==='income' || entry.type==='extra' || entry.type==='expense' ? action('Editar movimiento','edit-entry','alt',`data-id="${esc(entry.id)}"`) : ''}
+    ${action('Editar movimiento','edit-entry','alt',`data-id="${esc(entry.id)}"`)}
     ${action('Eliminar movimiento','remove-entry','subtle',`data-id="${esc(entry.id)}"`)}
   `,'Listo',()=>editor.close());
 }
@@ -1010,7 +1040,8 @@ main.addEventListener('change',event=>{
   render();
 });
 main.addEventListener('input',event=>{
-  if (event.target.name==='history-search') {
+  if (event.target.name==='setup-name') setup.name=event.target.value.trim();
+  else if (event.target.name==='history-search') {
     historyFilter.search=event.target.value;
     $('#history-results').innerHTML=historyRows();
   } else if (event.target.name==='help-search') {

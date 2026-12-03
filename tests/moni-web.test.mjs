@@ -97,3 +97,11 @@ test('el PDF exportado es paginado y tiene una tabla de referencias válida', ()
   const offset = Number(pdf.match(/startxref\n(\d+)/)[1]);
   assert.equal(pdf.slice(offset,offset+4),'xref');
 });
+
+test('un destino fijo vinculado guarda el identificador de la meta en el reparto', () => {
+  const reserveRule = {...rule('reserva-por-pago',10000), targetType:'goal',targetID:'reserva'};
+  const lines = budget(50000,'CRC',[reserveRule]);
+  assert.equal(lines[0].id,'reserva-por-pago');
+  assert.equal(lines[0].targetID,'reserva');
+  assert.equal(reportTotals([{type:'income',amount:50000,lines}]).savings,10000);
+});
