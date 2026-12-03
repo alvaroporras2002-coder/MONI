@@ -30,11 +30,12 @@ export function reportTotals(rows) {
   return rows.reduce((totals, row) => {
     if (row.type === 'income' || row.type === 'extra') {
       totals.income += row.amount;
-      totals.savings += (row.lines ?? []).filter(line => line.targetType === 'goal')
+      totals.savings += (row.lines ?? []).filter(line => line.targetType === 'goal' || ['emergency','investment'].includes(line.bucket))
         .reduce((amount, line) => amount + line.reserved, 0);
       totals.reserved += (row.lines ?? []).reduce((amount, line) => amount + line.reserved, 0);
     } else if (row.type === 'expense' || row.type === 'debt') {
       totals.spending += row.amount;
+      if (['emergency','investment'].includes(row.bucket)) totals.savings -= row.amount;
       const key = row.category || (row.type === 'debt' ? 'Deuda' : 'Otro');
       totals.categories.set(key, (totals.categories.get(key) || 0) + row.amount);
     } else if (row.type === 'goal') totals.savings += row.amount;

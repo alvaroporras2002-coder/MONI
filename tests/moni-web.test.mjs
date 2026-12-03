@@ -105,3 +105,36 @@ test('un destino fijo vinculado guarda el identificador de la meta en el reparto
   assert.equal(lines[0].targetID,'reserva');
   assert.equal(reportTotals([{type:'income',amount:50000,lines}]).savings,10000);
 });
+
+test('coordina la misma obligación mensual y arrastra el faltante sin duplicarlo', async () => {
+  const {coordinatedBudget}=await import('../web/coordination.js');
+  const rent={...rule('Alquiler',100000),monthly:true};
+  const payment=(id,date,amount)=>({id,date,amount,currency:'CRC',type:'income'});
+  const first=payment('a','2026-12-02',45000);
+  first.lines=coordinatedBudget(first,[rent],[]);
+  const second=payment('b','2026-12-16',50000);
+  second.lines=coordinatedBudget(second,[rent],[first]);
+  assert.deepEqual(second.lines.map(x=>[x.reserved,x.requested]),[[50000,55000]]);
+  const third=payment('c','2027-01-02',200000);
+  assert.equal(coordinatedBudget(third,[rent],[first,second])[0].reserved,105000);
+  const receipt={type:'expense',sourceEntry:'b',ruleID:rent.id,amount:55000,currency:'CRC'};
+  assert.equal(coordinatedBudget(third,[rent],[first,second,receipt])[0].reserved,100000);
+});
+
+test('divide los centavos del sobrante con tope, monto libre y pausa', async () => {
+  const {splitSurplus,surplusDefaults,surplusTotals,shiftReservation}=await import('../web/coordination.js');
+  const payment={id:'income',type:'income',currency:'CRC',amount:100003};
+  const fixed={id:'rent',reserved:40000};
+  const options={...surplusDefaults,cap:5000,free:10000,emergencyTarget:15000};
+  payment.lines=splitSurplus(payment,[fixed],[],options);
+  assert.deepEqual(payment.lines.map(x=>x.reserved),[40000,5000,15000,30003]);
+  assert.equal(remaining(payment.amount,payment.lines),10000);
+  const next={...payment,id:'next',amount:60001};
+  const paused=splitSurplus(next,[],[payment],{...options,pauseInvestment:true});
+  assert.equal(paused.find(x=>x.bucket==='investment').reserved,0);
+  const rolled=splitSurplus(next,[],[payment],options);
+  assert.equal(rolled.find(x=>x.bucket==='emergency').reserved,4500);
+  assert.equal(surplusTotals([payment,{id:'outflow',type:'expense',currency:'CRC',bucket:'personal',amount:567}],'CRC').personal,4433);
+  assert.equal(shiftReservation(payment.lines,'rent','',30001,10000),null);
+  assert.equal(shiftReservation(payment.lines,'rent','moni-surplus-personal',100,10000)[1].reserved,5100);
+});

@@ -203,6 +203,19 @@ struct ReportsView: View {
                 Text("Los aportes a metas son dinero apartado y se muestran por separado.").font(.caption).foregroundStyle(Moni.muted)
             }
             Panel {
+                DisclosureGroup("Cierre del período") {
+                    line("Entró", totals.income)
+                    line("Salió", totals.outflow)
+                    line("Total apartado", entries.flatMap(\.allocations).reduce(0) { $0 + $1.reserved })
+                    if let latest = entries.filter({ $0.kind == .income }).max(by: { $0.date < $1.date }) {
+                        ForEach(latest.allocations) { item in
+                            let pending = item.requested-max(item.reserved,store.ledger.paid(for: latest,allocation: item))
+                            if pending > 0 { line(item.title+" · Pendiente", pending) }
+                        }
+                    }
+                }
+            }
+            Panel {
                 Text("Comparación con el período anterior").font(.headline)
                 line("Ingresos anteriores", previous.income)
                 line("Variación en ingresos", totals.income - previous.income)
