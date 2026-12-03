@@ -1,0 +1,20 @@
+name: Verificación iPhone
+
+on:
+  pull_request:
+  push:
+    branches: [main, 'codex/**']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+      - name: Pruebas del motor de reparto
+        run: swift test --package-path MoniCore
+      - name: Compilar para el simulador iOS
+        run: xcodebuild -project MONI.xcodeproj -scheme MONI -configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/moni-build" CODE_SIGNING_ALLOWED=NO build

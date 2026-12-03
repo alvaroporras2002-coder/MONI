@@ -1,0 +1,371 @@
+// !$*UTF8*$!
+{
+	"archiveVersion" = "1";
+	"classes" = {
+	};
+	"objectVersion" = "56";
+	"objects" = {
+		"4F0A60BBE8BDA3215B437A22" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "MONIApp.swift";
+			"path" = "MONIApp.swift";
+			"sourceTree" = "<group>";
+		};
+		"54F9FF0864673C469ED3D1D4" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "4F0A60BBE8BDA3215B437A22";
+		};
+		"3DB016B4DE412ADCA0ADDBAD" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "ExportDocument.swift";
+			"path" = "Platform/ExportDocument.swift";
+			"sourceTree" = "<group>";
+		};
+		"AF635D9D4862087675748285" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "3DB016B4DE412ADCA0ADDBAD";
+		};
+		"3897C72B987E459089892609" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "MoniStore.swift";
+			"path" = "Platform/MoniStore.swift";
+			"sourceTree" = "<group>";
+		};
+		"014F8393DA4320733CA2A825" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "3897C72B987E459089892609";
+		};
+		"C8AB61F39DB2171EF918070A" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "Design.swift";
+			"path" = "Views/Design.swift";
+			"sourceTree" = "<group>";
+		};
+		"AEF6834253FAD0321B7F67C2" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "C8AB61F39DB2171EF918070A";
+		};
+		"C892088D9207FC94BD5DBE48" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "Entries.swift";
+			"path" = "Views/Entries.swift";
+			"sourceTree" = "<group>";
+		};
+		"6FFD3E3B7239ED56C5FFE332" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "C892088D9207FC94BD5DBE48";
+		};
+		"ABF40077F7B490C4AECCC4C7" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "Explore.swift";
+			"path" = "Views/Explore.swift";
+			"sourceTree" = "<group>";
+		};
+		"454C850C94EDF1C93EB6455C" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "ABF40077F7B490C4AECCC4C7";
+		};
+		"67BFC7A961FF9B9299644B42" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "HomeAndWelcome.swift";
+			"path" = "Views/HomeAndWelcome.swift";
+			"sourceTree" = "<group>";
+		};
+		"3CF78FE8C0A60F5B29C829BB" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "67BFC7A961FF9B9299644B42";
+		};
+		"7134855C43BC1D5BDD6CE3D4" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "ReportsAndHistory.swift";
+			"path" = "Views/ReportsAndHistory.swift";
+			"sourceTree" = "<group>";
+		};
+		"B5DEEDE45E5F421C5FD5F6C2" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "7134855C43BC1D5BDD6CE3D4";
+		};
+		"7BDB09A3F09FBCA04F2AF4DC" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "Settings.swift";
+			"path" = "Views/Settings.swift";
+			"sourceTree" = "<group>";
+		};
+		"EBA721B1C052BC27D854D2EF" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "7BDB09A3F09FBCA04F2AF4DC";
+		};
+		"AE387BE7D08530AA8EA8CD7E" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "sourcecode.swift";
+			"name" = "Targets.swift";
+			"path" = "Views/Targets.swift";
+			"sourceTree" = "<group>";
+		};
+		"6E0E272C1C06DE9FB31D54F8" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "AE387BE7D08530AA8EA8CD7E";
+		};
+		"05FAC94380A70241F23780E7" = {
+			"isa" = "PBXFileReference";
+			"lastKnownFileType" = "folder.assetcatalog";
+			"path" = "Assets.xcassets";
+			"sourceTree" = "<group>";
+		};
+		"CC3D322D803D90F4DF196EE0" = {
+			"isa" = "PBXBuildFile";
+			"fileRef" = "05FAC94380A70241F23780E7";
+		};
+		"B9074B1E49FB5A6E382E802D" = {
+			"isa" = "PBXFileReference";
+			"explicitFileType" = "wrapper.application";
+			"includeInIndex" = "0";
+			"path" = "MONI.app";
+			"sourceTree" = "BUILT_PRODUCTS_DIR";
+		};
+		"8270CD53476C3A2F59F84557" = {
+			"isa" = "XCLocalSwiftPackageReference";
+			"relativePath" = "MoniCore";
+		};
+		"83EC7E750AB72FC5A802F005" = {
+			"isa" = "XCSwiftPackageProductDependency";
+			"productName" = "MoniCore";
+			"package" = "8270CD53476C3A2F59F84557";
+		};
+		"99957C42AB8EF76A9A176F0A" = {
+			"isa" = "PBXBuildFile";
+			"productRef" = "83EC7E750AB72FC5A802F005";
+		};
+		"BCE16DD0260827ECF338C787" = {
+			"isa" = "PBXSourcesBuildPhase";
+			"buildActionMask" = "2147483647";
+			"files" = (
+				"54F9FF0864673C469ED3D1D4",
+				"AF635D9D4862087675748285",
+				"014F8393DA4320733CA2A825",
+				"AEF6834253FAD0321B7F67C2",
+				"6FFD3E3B7239ED56C5FFE332",
+				"454C850C94EDF1C93EB6455C",
+				"3CF78FE8C0A60F5B29C829BB",
+				"B5DEEDE45E5F421C5FD5F6C2",
+				"EBA721B1C052BC27D854D2EF",
+				"6E0E272C1C06DE9FB31D54F8",
+			);
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"0189424A5A60FED329FA868E" = {
+			"isa" = "PBXResourcesBuildPhase";
+			"buildActionMask" = "2147483647";
+			"files" = (
+				"CC3D322D803D90F4DF196EE0",
+			);
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"7561BFB015D8F536760CB671" = {
+			"isa" = "PBXFrameworksBuildPhase";
+			"buildActionMask" = "2147483647";
+			"files" = (
+				"99957C42AB8EF76A9A176F0A",
+			);
+			"runOnlyForDeploymentPostprocessing" = "0";
+		};
+		"13DC383B5E32270AF16099DF" = {
+			"isa" = "PBXGroup";
+			"children" = (
+				"4F0A60BBE8BDA3215B437A22",
+				"3DB016B4DE412ADCA0ADDBAD",
+				"3897C72B987E459089892609",
+				"C8AB61F39DB2171EF918070A",
+				"C892088D9207FC94BD5DBE48",
+				"ABF40077F7B490C4AECCC4C7",
+				"67BFC7A961FF9B9299644B42",
+				"7134855C43BC1D5BDD6CE3D4",
+				"7BDB09A3F09FBCA04F2AF4DC",
+				"AE387BE7D08530AA8EA8CD7E",
+				"05FAC94380A70241F23780E7",
+			);
+			"path" = "MONI";
+			"sourceTree" = "<group>";
+		};
+		"FBDC4F23F93125BBEEAE800C" = {
+			"isa" = "PBXGroup";
+			"children" = (
+				"B9074B1E49FB5A6E382E802D",
+			);
+			"name" = "Products";
+			"sourceTree" = "<group>";
+		};
+		"7FEFA489E25E19BEF8A8A2A9" = {
+			"isa" = "PBXGroup";
+			"children" = (
+				"13DC383B5E32270AF16099DF",
+				"FBDC4F23F93125BBEEAE800C",
+			);
+			"sourceTree" = "<group>";
+		};
+		"CACD8F8D7E01D03300A42FA5" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"SDKROOT" = "iphoneos";
+				"CLANG_ENABLE_MODULES" = "YES";
+				"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+				"SWIFT_VERSION" = "5.0";
+				"STRING_CATALOG_GENERATE_SYMBOLS" = "NO";
+				"SWIFT_OPTIMIZATION_LEVEL" = "-Onone";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf";
+				"SWIFT_ACTIVE_COMPILATION_CONDITIONS" = "DEBUG $(inherited)";
+				"ENABLE_TESTABILITY" = "YES";
+				"ONLY_ACTIVE_ARCH" = "YES";
+			};
+			"name" = "Debug";
+		};
+		"B2C3C6A624C4C8479FDD1FBF" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"SDKROOT" = "iphoneos";
+				"CLANG_ENABLE_MODULES" = "YES";
+				"IPHONEOS_DEPLOYMENT_TARGET" = "17.0";
+				"SWIFT_VERSION" = "5.0";
+				"STRING_CATALOG_GENERATE_SYMBOLS" = "NO";
+				"SWIFT_COMPILATION_MODE" = "wholemodule";
+				"DEBUG_INFORMATION_FORMAT" = "dwarf-with-dsym";
+				"VALIDATE_PRODUCT" = "YES";
+			};
+			"name" = "Release";
+		};
+		"FA52021448A4AC7DE6CD200E" = {
+			"isa" = "XCConfigurationList";
+			"buildConfigurations" = (
+				"CACD8F8D7E01D03300A42FA5",
+				"B2C3C6A624C4C8479FDD1FBF",
+			);
+			"defaultConfigurationIsVisible" = "0";
+			"defaultConfigurationName" = "Release";
+		};
+		"1BA2A0D92BE8C4CB7BC99606" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"INFOPLIST_KEY_CFBundleDisplayName" = "MONI";
+				"INFOPLIST_KEY_LSRequiresIPhoneOS" = "YES";
+				"INFOPLIST_KEY_NSFaceIDUsageDescription" = "MONI usa Face ID para proteger tus movimientos y metas.";
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation" = "YES";
+				"INFOPLIST_KEY_UILaunchScreen_Generation" = "YES";
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone" = "UIInterfaceOrientationPortrait";
+				"LD_RUNPATH_SEARCH_PATHS" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"MARKETING_VERSION" = "1.0";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.alvaroporras.moni";
+				"PRODUCT_NAME" = "$(TARGET_NAME)";
+				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+				"SUPPORTS_MACCATALYST" = "NO";
+				"SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD" = "NO";
+				"TARGETED_DEVICE_FAMILY" = "1";
+			};
+			"name" = "Debug";
+		};
+		"60BA48D99B3C23F8993C3458" = {
+			"isa" = "XCBuildConfiguration";
+			"buildSettings" = {
+				"ASSETCATALOG_COMPILER_APPICON_NAME" = "AppIcon";
+				"CODE_SIGN_STYLE" = "Automatic";
+				"CURRENT_PROJECT_VERSION" = "1";
+				"GENERATE_INFOPLIST_FILE" = "YES";
+				"INFOPLIST_KEY_CFBundleDisplayName" = "MONI";
+				"INFOPLIST_KEY_LSRequiresIPhoneOS" = "YES";
+				"INFOPLIST_KEY_NSFaceIDUsageDescription" = "MONI usa Face ID para proteger tus movimientos y metas.";
+				"INFOPLIST_KEY_UIApplicationSceneManifest_Generation" = "YES";
+				"INFOPLIST_KEY_UILaunchScreen_Generation" = "YES";
+				"INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone" = "UIInterfaceOrientationPortrait";
+				"LD_RUNPATH_SEARCH_PATHS" = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				"MARKETING_VERSION" = "1.0";
+				"PRODUCT_BUNDLE_IDENTIFIER" = "com.alvaroporras.moni";
+				"PRODUCT_NAME" = "$(TARGET_NAME)";
+				"SUPPORTED_PLATFORMS" = "iphoneos iphonesimulator";
+				"SUPPORTS_MACCATALYST" = "NO";
+				"SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD" = "NO";
+				"TARGETED_DEVICE_FAMILY" = "1";
+			};
+			"name" = "Release";
+		};
+		"20BA35986C8D108192A74E6F" = {
+			"isa" = "XCConfigurationList";
+			"buildConfigurations" = (
+				"1BA2A0D92BE8C4CB7BC99606",
+				"60BA48D99B3C23F8993C3458",
+			);
+			"defaultConfigurationIsVisible" = "0";
+			"defaultConfigurationName" = "Release";
+		};
+		"4EFE769F753FAF17EE5BD396" = {
+			"isa" = "PBXNativeTarget";
+			"buildConfigurationList" = "20BA35986C8D108192A74E6F";
+			"buildPhases" = (
+				"BCE16DD0260827ECF338C787",
+				"7561BFB015D8F536760CB671",
+				"0189424A5A60FED329FA868E",
+			);
+			"buildRules" = (
+			);
+			"dependencies" = (
+			);
+			"name" = "MONI";
+			"packageProductDependencies" = (
+				"83EC7E750AB72FC5A802F005",
+			);
+			"productName" = "MONI";
+			"productReference" = "B9074B1E49FB5A6E382E802D";
+			"productType" = "com.apple.product-type.application";
+		};
+		"98F54143AB4E86B28C3AFEE0" = {
+			"isa" = "PBXProject";
+			"attributes" = {
+				"BuildIndependentTargetsInParallel" = "1";
+				"LastSwiftUpdateCheck" = "1600";
+				"LastUpgradeCheck" = "1600";
+				"TargetAttributes" = {
+					"4EFE769F753FAF17EE5BD396" = {
+						"CreatedOnToolsVersion" = "16.0";
+					};
+				};
+			};
+			"buildConfigurationList" = "FA52021448A4AC7DE6CD200E";
+			"compatibilityVersion" = "Xcode 14.0";
+			"developmentRegion" = "es";
+			"hasScannedForEncodings" = "0";
+			"knownRegions" = (
+				"es",
+				"Base",
+				"en",
+			);
+			"mainGroup" = "7FEFA489E25E19BEF8A8A2A9";
+			"packageReferences" = (
+				"8270CD53476C3A2F59F84557",
+			);
+			"productRefGroup" = "FBDC4F23F93125BBEEAE800C";
+			"projectDirPath" = "";
+			"projectRoot" = "";
+			"targets" = (
+				"4EFE769F753FAF17EE5BD396",
+			);
+		};
+	};
+	"rootObject" = "98F54143AB4E86B28C3AFEE0";
+}
