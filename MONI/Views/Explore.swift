@@ -37,11 +37,11 @@ struct ExploreView: View {
                 NavigationLink {
                     InvestmentTopics(initialCurrency: store.profile.currency)
                 } label: {
-                    learningCard("Opciones para investigar", "Plazo y tolerancia al riesgo", "line.3.horizontal.decrease.circle", Moni.mintWash)
+                    learningCard("Opciones para investigar", "Plazo y tolerancia al riesgo", "ahorro")
                 }.buttonStyle(.plain)
                 ForEach(Array(InvestmentGuide.allCases.enumerated()),id: \.element.id) { index,item in
                     NavigationLink { GuideView(guide: item) } label: {
-                        learningCard(item.rawValue,item.subtitle,item.icon,index%2==0 ? Moni.elevated : Moni.mintWash)
+                        learningCard(item.rawValue,item.subtitle,index%2==0 ? "guias" : "aportes")
                     }.buttonStyle(.plain)
                     .modifier(LedgerReveal(index: index))
                 }
@@ -51,14 +51,13 @@ struct ExploreView: View {
         .navigationTitle("Explorar")
     }
 
-    private func learningCard(_ title: String,_ subtitle: String,_ icon: String,_ tint: Color) -> some View {
+    private func learningCard(_ title: String,_ subtitle: String,_ art: String) -> some View {
         VStack(alignment: .leading,spacing: 7) {
-            Image(systemName: icon)
-                .font(.system(size: 37,weight: .light))
-                .foregroundStyle(Moni.accent)
-                .frame(maxWidth: .infinity,minHeight: 80)
-                .background(tint)
-                .accessibilityHidden(true)
+            GeometryReader { proxy in
+                Image("Guide-"+art).resizable().scaledToFill()
+                    .frame(width: proxy.size.width,height: 90).clipped()
+                    .accessibilityHidden(true)
+            }.frame(height: 90)
             Text(title).font(.subheadline.bold()).padding(.horizontal,10)
             Text(subtitle).font(.caption).foregroundStyle(Moni.muted).padding(.horizontal,10)
         }

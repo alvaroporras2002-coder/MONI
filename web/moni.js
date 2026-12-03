@@ -592,9 +592,9 @@ function compareDebt(key) {
     if (amount!==null) form.elements.extraRange.value=String(Math.min(amount,maxExtra));
   });
 }
-function guideCard(title,detail,symbol,key,target='') {
+function guideCard(title,detail,art,key,target='') {
   return `<button type="button" class="guide-card" data-action="${key}" data-id="${target}">
-    <span class="guide-art" aria-hidden="true">${icon(icons[symbol])}</span>
+    <span class="guide-art" aria-hidden="true"><img src="./web/guide-${art}.jpg" alt="" loading="lazy"></span>
     <strong>${esc(title)}</strong><small>${esc(detail)}</small>
   </button>`;
 }
@@ -608,9 +608,9 @@ function explore() {
       listInfo('Tu próximo paso','Revisá tus avances para el próximo cobro','bolt')}</div>
     <h2 id="inversion">Antes de invertir</h2>
     <div class="guide-grid">
-    ${guideCard('Invertir en Costa Rica','Qué comparar antes de empezar','explorar','guide','cr')}
-    ${guideCard('Invertir en el exterior','Moneda, costos y riesgos','chart','guide','ext')}
-    ${guideCard('Simular aportes','Compará montos y plazos','metas','investment-simulation')}
+    ${guideCard('Invertir en Costa Rica','Qué comparar antes de empezar','ahorro','guide','cr')}
+    ${guideCard('Invertir en el exterior','Moneda, costos y riesgos','guias','guide','ext')}
+    ${guideCard('Simular aportes','Compará montos y plazos','aportes','investment-simulation')}
     </div>
     ${listLink('Resumen y reportes','Ingresos, gastos y avances','chart','#reportes')}
     ${listLink('Ayuda','Encontrá respuestas','explorar','#ayuda')}

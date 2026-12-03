@@ -41,7 +41,7 @@ export function rollAmount(element, amount, format, duration = 480) {
   let first;
   const frame = time => {
     if (!element.isConnected) return;
-    first ??= time;
+    if (first===undefined) first=time;
     const fraction = Math.min(1,(time-first)/duration);
     element.textContent = fraction===1 ? text : format(Math.round(amount*(1-(1-fraction)**3)));
     if (fraction<1) requestAnimationFrame(frame);
