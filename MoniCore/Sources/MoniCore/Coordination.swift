@@ -90,10 +90,21 @@ public extension Ledger {
     }
 
     func paid(for movement: Movement, allocation: Allocation) -> MinorUnits {
-        movements.reduce(0) { total, actual in
+        let linked = movements.reduce(0) { total, actual in
             total + actual.paymentParts.filter { $0.paymentID == movement.id && $0.allocationID == allocation.id }
                 .reduce(0) { $0 + $1.amount }
         }
+        guard movement.coordinated != true else { return linked }
+        let next = movements.filter {
+            $0.kind.isIncome && $0.currency == movement.currency && $0.date > movement.date &&
+                $0.allocations.contains { $0.destination == allocation.destination }
+        }.map(\.date).min()
+        let legacy = movements.filter { actual in
+            (actual.kind == .expense || actual.kind == .debtPayment) && actual.sourcePayment == nil &&
+                actual.currency == movement.currency && actual.destination == allocation.destination &&
+                actual.date >= movement.date && (next.map { actual.date < $0 } ?? true)
+        }.reduce(0) { $0 + $1.amount }
+        return linked + legacy
     }
 
     func availableReservation(for payment: Movement, allocation: Allocation) -> MinorUnits {
